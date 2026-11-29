@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { tauxEurCny, dateTaux } from '../lib/taux.js';
+import { tauxEurCny, dateTaux, chargerChanges, notreTaux } from '../lib/taux.js';
 import { useDonnees, srcPhoto } from '../lib/donnees.jsx';
 import { STATUTS_PHARE, euro, yuan, margeMarche, niveauMarge, qte, libelleCote, lienGoogle, nombre, nomPays } from '../lib/outils.js';
 import { BoutonPhoto, ChoixShopify, Champ, Feuille, Icone, LienRef, PhotoGrande, Segments, Vignette } from '../composants/ui.jsx';
@@ -231,7 +231,12 @@ export default function FichePhare({ phare, initial, onFermer, onEnregistre }) {
   useEffect(() => {
     if (!admin) return;
     let actif = true;
-    tauxEurCny().then((t) => actif && setTaux(t));
+    Promise.all([tauxEurCny(), chargerChanges()]).then(([t, ch]) => {
+      if (!actif) return;
+      const n = notreTaux(ch).EUR;
+      // Notre taux (dernier change € → ¥ noté dans le carnet) passe avant le taux officiel
+      setTaux(n ? { taux: n.taux, date: n.change.cree_le.slice(0, 10), source: 'notre', officiel: t?.taux } : t);
+    });
     return () => {
       actif = false;
     };
@@ -534,7 +539,7 @@ export default function FichePhare({ phare, initial, onFermer, onEnregistre }) {
             label="Achat (¥)"
             aide={
               taux?.taux
-                ? `1 € = ${String(Math.round(taux.taux * 10000) / 10000).replace('.', ',')} ¥ (taux ${taux.source} du ${dateTaux(taux.date)}). Le prix en € se remplit tout seul.`
+                ? `1 € = ${String(Math.round(taux.taux * 10000) / 10000).replace('.', ',')} ¥ (${taux.source === 'notre' ? `notre taux, change du ${dateTaux(taux.date)}` : `taux ${taux.source} du ${dateTaux(taux.date)}`}). Le prix en € se remplit tout seul.`
                 : 'Taux du jour indisponible : remplis le prix en € à la main.'
             }
           >

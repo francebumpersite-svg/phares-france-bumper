@@ -309,3 +309,36 @@ header.top { flex-wrap: wrap; }
 .conv-ligne.euro .conv-valeur { color: var(--rouge-fonce); }
 .conv-pied { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 16px 16px; font-size: 11px; color: var(--texte-2); }
 .conv-maj { border: 1px solid var(--ligne); background: var(--carte); border-radius: 999px; padding: 7px 12px; font-size: 12px; font-weight: 700; min-height: 36px; flex: none; }
+
+/* Notre taux / carnet des changes */
+.conv-mode { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; background: rgba(255,255,255,0.08); border-radius: 999px; padding: 4px; margin-top: 12px; }
+.conv-mode button { border: 0; background: transparent; color: #d6d6d6; border-radius: 999px; padding: 8px 10px; font-size: 13px; font-weight: 700; min-height: 36px; }
+.conv-mode button.on { background: #fff; color: var(--noir); }
+.tag-notre { display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 999px; background: var(--rouge-pale); color: var(--rouge-fonce); font-size: 10px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.03em; }
+.ecart { display: inline-block; margin-left: 8px; padding: 1px 7px; border-radius: 999px; font-size: 11px; font-weight: 700; }
+.ecart.bon { background: var(--vert-pale); color: var(--vert-texte); }
+.ecart.moyen { background: var(--orange-pale); color: var(--orange); }
+.ecart.cher { background: var(--rouge-pale); color: var(--rouge-fonce); }
+.carnet { margin: 4px 14px 18px; background: var(--carte); border: 1px solid var(--ligne); border-radius: 18px; padding: 14px; display: grid; gap: 10px; }
+.carnet-titre { font-weight: 800; font-size: 16px; color: var(--noir); }
+.carnet-aide { font-size: 12px; color: var(--texte-2); }
+.carnet-ajout { border: 0; border-radius: 14px; background: linear-gradient(90deg, var(--rouge), #e0545c); color: #fff; font-weight: 800; font-size: 15px; padding: 12px; min-height: 48px; box-shadow: 0 6px 18px rgba(206,51,60,0.25); }
+.carnet-form { display: grid; gap: 8px; background: var(--fond); border-radius: 14px; padding: 12px; }
+.carnet-etape { font-size: 14px; color: var(--noir); display: flex; align-items: center; gap: 8px; }
+.carnet-num { width: 22px; height: 22px; border-radius: 50%; background: var(--noir); color: #fff; font-size: 12px; font-weight: 800; display: inline-flex; align-items: center; justify-content: center; }
+.conv-mini-choix { display: flex; gap: 6px; flex-wrap: wrap; }
+.conv-mini-choix .mini { border: 1px solid var(--ligne); background: var(--carte); border-radius: 999px; padding: 6px 10px; font-size: 13px; font-weight: 700; min-height: 36px; }
+.conv-mini-choix .mini.on { background: var(--noir); color: #fff; border-color: var(--noir); }
+.carnet-champ { width: 100%; border: 1px solid var(--ligne); border-radius: 12px; padding: 10px 12px; font-size: 20px; font-weight: 800; background: var(--carte); }
+.carnet-champ.petit { font-size: 14px; font-weight: 400; }
+.carnet-resultat { background: var(--carte); border: 1px dashed var(--rouge); border-radius: 12px; padding: 10px 12px; font-size: 14px; display: grid; gap: 4px; }
+.carnet-resultat .ecart { margin-left: 0; justify-self: start; }
+.carnet-boutons { display: grid; grid-template-columns: 1fr 2fr; gap: 8px; }
+.carnet-ok { border: 0; border-radius: 999px; background: var(--rouge); color: #fff; font-weight: 800; min-height: 44px; }
+.carnet-ok:disabled { opacity: 0.45; }
+.carnet-liste { display: grid; gap: 8px; }
+.carnet-ligne { border-top: 1px solid var(--ligne); padding-top: 8px; display: grid; gap: 2px; }
+.carnet-l1 { display: flex; justify-content: space-between; align-items: center; gap: 8px; color: var(--noir); font-size: 15px; }
+.carnet-l2 { font-size: 13px; color: var(--texte); }
+.carnet-l3 { font-size: 11px; color: var(--texte-2); }
+.carnet-suppr { border: 0; background: var(--fond); width: 30px; height: 30px; border-radius: 50%; color: var(--texte-2); flex: none; }

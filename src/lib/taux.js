@@ -1,3 +1,4 @@
+import { supabase } from './supabase.js';
 // Taux de change euro → yuan (CNY), source Banque centrale européenne (via frankfurter.dev).
 // Gardé en mémoire sur l'appareil : si le réseau ne répond pas, on reprend le dernier taux connu.
 const CLE = 'taux-eur-cny';
@@ -96,6 +97,73 @@ export async function tauxTous(forcer = false) {
     localStorage.setItem(CLE_TOUS, JSON.stringify(t));
   } catch {
     /* rien */
+  }
+  return t;
+}
+
+// ---------- Carnet des changes (« notre taux ») ----------
+
+const CLE_CHANGES = 'changes-cache';
+
+export function changesEnCache() {
+  try {
+    return JSON.parse(localStorage.getItem(CLE_CHANGES) || '[]');
+  } catch {
+    return [];
+  }
+}
+
+export async function chargerChanges() {
+  if (!supabase) return changesEnCache();
+  const { data, error } = await supabase.from('changes').select('*').order('cree_le', { ascending: false }).limit(200);
+  if (error) return changesEnCache();
+  try {
+    localStorage.setItem(CLE_CHANGES, JSON.stringify(data || []));
+  } catch {
+    /* rien */
+  }
+  return data || [];
+}
+
+export async function ajouterChange(c) {
+  const { data: u } = await supabase.auth.getUser();
+  const { error } = await supabase.from('changes').insert({ ...c, par: u?.user?.id });
+  if (error) throw new Error(error.message);
+}
+
+export async function supprimerChange(id) {
+  const { error } = await supabase.from('changes').delete().eq('id', id);
+  if (error) throw new Error(error.message);
+}
+
+// Taux réel d'un change : combien de ¥ pour 1 unité de l'autre monnaie (null si pas de ¥ dans le change)
+export function yuanPar(ch) {
+  if (ch.recu_devise === 'CNY' && ch.donne_devise !== 'CNY') return { devise: ch.donne_devise, taux: Number(ch.recu_montant) / Number(ch.donne_montant) };
+  if (ch.donne_devise === 'CNY' && ch.recu_devise !== 'CNY') return { devise: ch.recu_devise, taux: Number(ch.donne_montant) / Number(ch.recu_montant) };
+  return null;
+}
+
+// « Notre taux » : le dernier change noté pour chaque monnaie → ¥
+export function notreTaux(changes) {
+  const res = {};
+  for (const ch of changes || []) {
+    const y = yuanPar(ch);
+    if (y && !res[y.devise]) res[y.devise] = { taux: y.taux, change: ch };
+  }
+  return res; // ex. { EUR: { taux: 7.65, change }, USD: {...} }
+}
+
+// Table « 1 € = x devise » avec notre taux quand il existe, sinon l'officiel
+export function tableEffective(officiel, notre) {
+  if (!officiel) return null;
+  const cny = notre?.EUR?.taux ?? officiel.CNY;
+  const t = { ...officiel, CNY: cny, notre: {} };
+  if (notre?.EUR) t.notre.EUR = true;
+  for (const d of ['USD', 'MAD', 'IDR']) {
+    if (notre?.[d]?.taux) {
+      t[d] = cny / notre[d].taux;
+      t.notre[d] = true;
+    }
   }
   return t;
 }
