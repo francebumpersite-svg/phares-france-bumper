@@ -1,4 +1,4 @@
-// Taux de change euro → yuan (CNY), source Banque centrale européenne (via frankfurter.app).
+// Taux de change euro → yuan (CNY), source Banque centrale européenne (via frankfurter.dev).
 // Gardé en mémoire sur l'appareil : si le réseau ne répond pas, on reprend le dernier taux connu.
 const CLE = 'taux-eur-cny';
 const SIX_HEURES = 6 * 3600 * 1000;
@@ -29,7 +29,7 @@ export async function tauxEurCny() {
   const cache = lireCache();
   if (cache && Date.now() - cache.lu < SIX_HEURES) return cache;
   const t =
-    (await chercher('https://api.frankfurter.app/latest?from=EUR&to=CNY', (j) =>
+    (await chercher('https://api.frankfurter.dev/v1/latest?base=EUR&symbols=CNY', (j) =>
       j?.rates?.CNY ? { taux: Number(j.rates.CNY), date: j.date, source: 'BCE' } : null
     )) ||
     (await chercher('https://open.er-api.com/v6/latest/EUR', (j) =>
