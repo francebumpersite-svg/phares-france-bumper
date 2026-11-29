@@ -15,6 +15,7 @@ import Retours from './ecrans/Retours.jsx';
 import VenteVendeur from './ecrans/VenteVendeur.jsx';
 import Reglages from './ecrans/Reglages.jsx';
 import Homologation from './ecrans/Homologation.jsx';
+import { Convertisseur, PastilleTaux } from './composants/Convertisseur.jsx';
 
 export default function App() {
   const [session, setSession] = useState(undefined);
@@ -63,6 +64,7 @@ function Coque() {
   const role = profil?.role;
   const [onglet, setOnglet] = useState(null);
   const [menu, setMenu] = useState(false);
+  const [conv, setConv] = useState(false);
 
   const acces = !!profil?.acces_fournisseurs;
   const patron = role === 'admin' && !!profil?.est_patron;
@@ -151,6 +153,8 @@ function Coque() {
     );
   }
 
+  // Taux du jour + convertisseur : seulement le patron et le collègue en Chine
+  const voitTaux = !!profil.est_patron || role === 'chine';
   const libRole = { admin: 'Administrateur', vendeur: profil.nom, chine: `${profil.nom} · Chine`, lecteur: `${profil.nom} · Lecture seule` }[role];
 
   return (
@@ -178,7 +182,9 @@ function Coque() {
             <Icone.reglages />
           </button>
         </div>
+        {voitTaux && <PastilleTaux onOuvrir={() => setConv(true)} />}
       </header>
+      {conv && <Convertisseur onFermer={() => setConv(false)} />}
 
       {(
         <div className="collant">

@@ -272,3 +272,40 @@ button.carte { cursor: pointer; }
 .acces-ligne strong { font-family: ui-monospace, Menlo, monospace; font-size: 15px; word-break: break-all; text-align: right; }
 .acces-inconnu { font-family: inherit; font-weight: 400; color: var(--texte-2); }
 .acces-boutons { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+
+/* Taux du jour dans la bande noire */
+header.top { flex-wrap: wrap; }
+.bande-taux { flex: 1 0 100%; display: flex; align-items: center; gap: 10px; margin-top: 4px; padding: 8px 12px; border: 1px solid rgba(255, 255, 255, 0.12); border-radius: 12px; background: linear-gradient(90deg, rgba(206, 51, 60, 0.28), rgba(255, 255, 255, 0.06)); color: #fff; text-align: left; min-height: 44px; }
+.bande-taux-icone { width: 26px; height: 26px; border-radius: 50%; background: var(--rouge); display: inline-flex; align-items: center; justify-content: center; font-size: 14px; flex: none; }
+.bande-taux-texte { flex: 1; min-width: 0; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bande-taux-texte strong { font-size: 14px; letter-spacing: 0.01em; }
+.bande-taux-texte span { color: #d6d6d6; }
+.bande-taux-cta { font-size: 12px; font-weight: 700; color: #ffd7da; flex: none; }
+
+/* Convertisseur */
+.conv-voile { align-items: flex-end; }
+.conv { width: 100%; max-width: 520px; max-height: 92vh; overflow: auto; background: var(--fond); border-radius: 22px 22px 0 0; box-shadow: 0 -10px 40px rgba(0, 0, 0, 0.35); padding-bottom: env(safe-area-inset-bottom, 0px); }
+@media (min-width: 640px) { .conv-voile { align-items: center; } .conv { border-radius: 22px; } }
+.conv-haut { background: radial-gradient(120% 140% at 0% 0%, #3a1215 0%, #1b1b1b 55%, #111 100%); color: #fff; padding: 16px 18px 20px; border-radius: inherit; border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
+.conv-titre { display: flex; justify-content: space-between; align-items: center; font-weight: 800; font-size: 18px; letter-spacing: 0.02em; }
+.conv-fermer { width: 36px; height: 36px; border-radius: 50%; border: 0; background: rgba(255, 255, 255, 0.12); color: #fff; font-size: 15px; }
+.conv-choix { display: flex; gap: 6px; overflow-x: auto; margin: 14px -2px 12px; padding: 2px; scrollbar-width: none; }
+.conv-choix::-webkit-scrollbar { display: none; }
+.conv-puce { flex: none; border: 1px solid rgba(255, 255, 255, 0.18); background: rgba(255, 255, 255, 0.06); color: #fff; border-radius: 999px; padding: 7px 12px; font-size: 13px; font-weight: 700; min-height: 38px; }
+.conv-puce.on { background: var(--rouge); border-color: var(--rouge); box-shadow: 0 4px 14px rgba(206, 51, 60, 0.45); }
+.conv-saisie { display: flex; align-items: baseline; gap: 10px; background: rgba(255, 255, 255, 0.07); border: 1px solid rgba(255, 255, 255, 0.16); border-radius: 16px; padding: 10px 14px; }
+.conv-symbole { font-size: 26px; font-weight: 700; color: #ff8a92; }
+.conv-saisie input { flex: 1; min-width: 0; background: transparent; border: 0; color: #fff; font-size: 38px; font-weight: 800; font-variant-numeric: tabular-nums; outline: none; padding: 0; }
+.conv-sous { font-size: 12px; color: #bdbdbd; margin-top: 6px; }
+.conv-liste { padding: 14px 14px 4px; display: grid; gap: 10px; }
+.conv-ligne { display: flex; align-items: center; gap: 12px; background: var(--carte); border: 1px solid var(--ligne); border-radius: 16px; padding: 12px 14px; }
+.conv-ligne.euro { border-color: var(--rouge); box-shadow: 0 6px 18px rgba(206, 51, 60, 0.12); }
+.conv-drapeau { font-size: 28px; line-height: 1; width: 38px; text-align: center; }
+.conv-infos { flex: 1; min-width: 0; }
+.conv-nom { font-weight: 700; color: var(--noir); font-size: 14px; }
+.conv-unite { font-size: 12px; color: var(--texte-2); }
+.conv-valeur { font-size: 20px; font-weight: 800; color: var(--noir); font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
+.conv-valeur span { font-size: 14px; color: var(--texte-2); font-weight: 700; }
+.conv-ligne.euro .conv-valeur { color: var(--rouge-fonce); }
+.conv-pied { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 16px 16px; font-size: 11px; color: var(--texte-2); }
+.conv-maj { border: 1px solid var(--ligne); background: var(--carte); border-radius: 999px; padding: 7px 12px; font-size: 12px; font-weight: 700; min-height: 36px; flex: none; }
