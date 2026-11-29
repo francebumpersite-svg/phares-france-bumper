@@ -1,4 +1,5 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { tauxEurCny, dateTaux } from '../lib/taux.js';
 import { useDonnees, srcPhoto } from '../lib/donnees.jsx';
 import { STATUTS_PHARE, euro, yuan, margeMarche, niveauMarge, qte, libelleCote, lienGoogle, nombre, nomPays } from '../lib/outils.js';
 import { BoutonPhoto, ChoixShopify, Champ, Feuille, Icone, LienRef, PhotoGrande, Segments, Vignette } from '../composants/ui.jsx';
@@ -224,6 +225,26 @@ export default function FichePhare({ phare, initial, onFermer, onEnregistre }) {
   const info = useMemo(() => infosShopify(d.shopify, d.comptoir, p.shopify_product_id), [d.shopify, d.comptoir, p.shopify_product_id]);
   const maj = (k) => (e) => setP((x) => ({ ...x, [k]: e?.target ? e.target.value : e }));
   const majPv = (k) => (e) => setPv((x) => ({ ...x, [k]: e.target.value }));
+
+  // Taux du jour € → ¥ : le prix en € se remplit tout seul quand on tape le prix en ¥ (puis reste fixe)
+  const [taux, setTaux] = useState(null);
+  useEffect(() => {
+    if (!admin) return;
+    let actif = true;
+    tauxEurCny().then((t) => actif && setTaux(t));
+    return () => {
+      actif = false;
+    };
+  }, [admin]);
+  const majYuan = (e) => {
+    const brut = e.target.value;
+    setPv((x) => {
+      const y = nombre(brut);
+      if (y == null || !taux?.taux) return { ...x, prix_achat_rmb: brut };
+      const eur = Math.round((y / taux.taux) * 100) / 100;
+      return { ...x, prix_achat_rmb: brut, prix_achat: String(eur) };
+    });
+  };
 
   const achat = nombre(pv.prix_achat);
   const vente = nombre(pv.prix_vente) ?? (info?.prix != null ? Number(info.prix) : null);
@@ -509,8 +530,15 @@ export default function FichePhare({ phare, initial, onFermer, onEnregistre }) {
           <Champ label="Achat (€)">
             <input value={pv.prix_achat} onChange={majPv('prix_achat')} inputMode="decimal" />
           </Champ>
-          <Champ label="Achat (¥)">
-            <input value={pv.prix_achat_rmb} onChange={majPv('prix_achat_rmb')} inputMode="decimal" />
+          <Champ
+            label="Achat (¥)"
+            aide={
+              taux?.taux
+                ? `1 € = ${String(Math.round(taux.taux * 10000) / 10000).replace('.', ',')} ¥ (taux ${taux.source} du ${dateTaux(taux.date)}). Le prix en € se remplit tout seul.`
+                : 'Taux du jour indisponible : remplis le prix en € à la main.'
+            }
+          >
+            <input value={pv.prix_achat_rmb} onChange={majYuan} inputMode="decimal" />
           </Champ>
         </div>
         <Champ label="Prix marché occasion (€ TTC)" aide={`Prix d'un phare d'origine d'occasion en Europe. La marge marché = ce prix hors TVA moins ton prix d'achat et ${d.reglages?.frais_arrivee ?? 15} € de frais d'arrivée.`}>
