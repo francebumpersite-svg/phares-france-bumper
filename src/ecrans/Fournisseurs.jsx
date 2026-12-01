@@ -5,7 +5,7 @@ import { srcPhoto, useDonnees } from '../lib/donnees.jsx';
 import { dateCourte, lireQr, normaliser } from '../lib/outils.js';
 import { Champ, Feuille, Icone, PhotoGrande, Vide, Vignette } from '../composants/ui.jsx';
 
-export const CATEGORIES = ['Pare-choc adaptable', 'Phare adaptable', 'Matériel garage', 'Robot', 'Accessoires'];
+export const CATEGORIES = ['Pare-choc adaptable', 'Phare adaptable', 'Phares cassés', 'Pièces carrosserie', 'Pneus', 'Matériel garage', 'Robot', 'Accessoires'];
 const SALON_DEFAUT = 'Automechanika Shanghai 2026';
 const CLE_SALON = 'dernier-salon';
 
