@@ -1,0 +1,27 @@
+# Rangement ponctuel du catalogue Junyang dans la fiche « Phare byd adaptable ». Supprimé juste après.
+name: Rangement catalogue
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/rangement-catalogue.yml']
+permissions:
+  contents: read
+jobs:
+  ranger:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Ranger le catalogue
+        env:
+          TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          REF: ${{ secrets.SUPABASE_PROJECT_REF }}
+        run: |
+          set -e
+          CLE=$(curl -sS "https://api.supabase.com/v1/projects/$REF/api-keys?reveal=true" -H "Authorization: Bearer $TOKEN" | jq -r '.[] | select(.name=="service_role") | .api_key' | head -1)
+          [ -n "$CLE" ] || { echo "cle introuvable"; exit 1; }
+          echo "::add-mask::$CLE"
+          C1="fournisseurs/2026-12/6f202779-de4b-407d-be84-9cbcce53bbd7.pdf"
+          code=$(curl -sS -o /dev/null -w '%{http_code}' -X POST "https://$REF.supabase.co/storage/v1/object/photos/$C1" -H "Authorization: Bearer $CLE" -H "apikey: $CLE" -H "Content-Type: application/pdf" -H "x-upsert: true" --data-binary @tmp-catalogues/junyang.pdf)
+          echo "envoi : $code"; [ "$code" = "200" ] || exit 1
+          SQL="update public.fournisseurs set catalogue = coalesce(catalogue,'[]'::jsonb) || jsonb_build_array(jsonb_build_object('chemin','$C1','type','pdf','nom','Catalogue Junyang 2026 (phares BYD).pdf')), nom_chinois = coalesce(nullif(nom_chinois,''),'常州俊阳车辆配件有限公司 (Changzhou Junyang Auto Parts Co., Ltd)'), telephone = coalesce(nullif(telephone,''),'+86 138 0150 0843 / +86 136 0610 2469 (portables)'), email = coalesce(nullif(email,''),'417790153@qq.com'), adresse = coalesce(nullif(adresse,''),'Bourg de Menghe, Changzhou, Jiangsu'), adresse_chinois = coalesce(nullif(adresse_chinois,''),'江苏省常州市孟河镇'), ville = coalesce(nullif(ville,''),'Changzhou'), produits = coalesce(nullif(produits,''),'Phares BYD'), updated_at = now() where nom = 'Phare byd adaptable' returning id, nom, jsonb_array_length(catalogue) as nb"
+          curl -sS -X POST "https://api.supabase.com/v1/projects/$REF/database/query" -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d "$(jq -n --arg q "$SQL" '{query:$q}')"
