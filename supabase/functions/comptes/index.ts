@@ -112,6 +112,23 @@ Deno.serve(async (req) => {
     return json({ ok: true, garde_historique: true });
   }
 
+  // Clé Claude pour la lecture des cartes de visite (patron seulement, jamais renvoyée à l'appli)
+  if (action === "cle_claude") {
+    if (!moiAcces && !moiPatron) return json({ erreur: "Réservé au patron" }, 403);
+    if (corps.cle !== undefined) {
+      const cle = String(corps.cle ?? "").trim();
+      if (cle && !/^sk-ant-[A-Za-z0-9_-]{20,}$/.test(cle)) return json({ erreur: "Ce n'est pas une clé Claude (elle commence par sk-ant-)." }, 400);
+      if (cle) {
+        const t = await fetch("https://api.anthropic.com/v1/models", { headers: { "x-api-key": cle, "anthropic-version": "2023-06-01" } });
+        if (t.status === 401 || t.status === 403) return json({ erreur: "Clé refusée par Anthropic : vérifie que tu l'as copiée en entier." }, 400);
+      }
+      await sb.from("config_interne").update({ anthropic_api_key: cle || null }).eq("id", 1);
+    }
+    const { data: c } = await sb.from("config_interne").select("anthropic_api_key").eq("id", 1).maybeSingle();
+    const k = c?.anthropic_api_key || "";
+    return json({ ok: true, presente: !!k || !!Deno.env.get("ANTHROPIC_API_KEY"), fin: k ? k.slice(-4) : null });
+  }
+
   // Nouveau mot de passe créé par l'appli et montré au patron
   if (action === "nouveau_mdp") {
     const id = String(corps.id ?? "");

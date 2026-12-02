@@ -31,7 +31,11 @@ Deno.serve(async (req) => {
   const { data: p } = await sb.from("profils").select("acces_fournisseurs, est_patron, role").eq("id", moi.id).maybeSingle();
   if (!p?.acces_fournisseurs && !p?.est_patron && p?.role !== "chine") return json({ erreur: "Accès aux fournisseurs non autorisé." }, 403);
 
-  const cle = Deno.env.get("ANTHROPIC_API_KEY");
+  let cle = Deno.env.get("ANTHROPIC_API_KEY");
+  if (!cle) {
+    const { data: conf } = await sb.from("config_interne").select("anthropic_api_key").eq("id", 1).maybeSingle();
+    cle = conf?.anthropic_api_key || undefined;
+  }
   if (!cle) return json({ erreur: "CLE_MANQUANTE" }, 400);
 
   const corps = await req.json().catch(() => ({}));

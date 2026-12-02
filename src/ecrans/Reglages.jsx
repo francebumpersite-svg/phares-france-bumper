@@ -111,6 +111,56 @@ function BlocAcces({ compte, mdp, onNouveau }) {
 
 const ROLES = { admin: 'Administrateur', vendeur: 'Vendeur', chine: 'Collègue Chine', lecteur: 'Lecture seule' };
 
+
+// Clé Claude pour lire les cartes de visite (patron) : collée une fois, jamais réaffichée
+function BlocCleClaude() {
+  const [etat, setEtat] = useState(null);
+  const [cle, setCle] = useState('');
+  const [msg, setMsg] = useState('');
+  const [occupe, setOccupe] = useState(false);
+  useEffect(() => {
+    appelFonction('comptes', { action: 'cle_claude' })
+      .then(setEtat)
+      .catch(() => setEtat({ presente: false }));
+  }, []);
+  const envoyer = async (valeur) => {
+    setOccupe(true);
+    setMsg('');
+    try {
+      const r = await appelFonction('comptes', { action: 'cle_claude', cle: valeur });
+      setEtat(r);
+      setCle('');
+      setMsg(valeur ? 'Clé enregistrée ✓ La lecture des cartes de visite est activée.' : 'Clé retirée.');
+    } catch (e) {
+      setMsg(e.message);
+    } finally {
+      setOccupe(false);
+    }
+  };
+  return (
+    <div className="bloc" style={{ background: 'var(--carte)' }}>
+      <div style={{ fontWeight: 700 }}>
+        📇 Lecture des cartes de visite : {etat == null ? '…' : etat.presente ? 'activée ✓' : 'pas encore activée'}
+        {etat?.fin ? <span className="aide"> (clé …{etat.fin})</span> : null}
+      </div>
+      <Champ label="Clé Claude (console.anthropic.com › API keys)" aide="Copie la clé (elle commence par sk-ant-) et colle-la ici. Elle est gardée sur le serveur et n'est plus jamais affichée.">
+        <div className="avec-bouton">
+          <input type="password" value={cle} onChange={(e) => setCle(e.target.value)} placeholder="sk-ant-…" autoComplete="off" autoCapitalize="off" autoCorrect="off" />
+          <button type="button" className="petit-bouton" disabled={!cle.trim() || occupe} onClick={() => envoyer(cle.trim())}>
+            {occupe ? '…' : 'Enregistrer'}
+          </button>
+        </div>
+      </Champ>
+      {etat?.fin && (
+        <button type="button" className="petit-bouton neutre" disabled={occupe} onClick={() => window.confirm('Retirer la clé Claude ?') && envoyer('')}>
+          Retirer la clé
+        </button>
+      )}
+      {msg && <div className="aide">{msg}</div>}
+    </div>
+  );
+}
+
 export default function Reglages() {
   const d = useDonnees();
   const r = d.reglages || {};
@@ -160,6 +210,12 @@ export default function Reglages() {
 
   return (
     <main>
+      {patron && (
+        <>
+          <h2 className="groupe">Cartes de visite</h2>
+          <BlocCleClaude />
+        </>
+      )}
       <h2 className="groupe">Shopify</h2>
       <BandeauSynchro />
       <div className="bloc" style={{ background: 'var(--carte)' }}>
