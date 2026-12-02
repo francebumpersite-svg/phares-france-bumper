@@ -208,14 +208,14 @@ function VoirFournisseur({ f, onFermer, onModifier }) {
       )}
 
       <div className="contacts">
-        {f.whatsapp && (
-          <a className="btn btn-vert" href={lienWhatsapp(f.whatsapp)} target="_blank" rel="noreferrer">
+        {(f.whatsapp || f.whatsapp_lien) && (
+          <a className="btn btn-vert" href={f.whatsapp_lien || lienWhatsapp(f.whatsapp)} target="_blank" rel="noreferrer">
             <Icone.whatsapp /> WhatsApp
           </a>
         )}
         {f.wechat_qr ? (
-          <button type="button" className="btn btn-wechat" onClick={() => setGrande({ liste: [f.wechat_qr], i: 0 })}>
-            QR WeChat
+          <button type="button" className="btn btn-wechat" onClick={() => ajouterWechat(f)}>
+            Ajouter sur WeChat
           </button>
         ) : f.wechat ? (
           <button type="button" className="btn btn-wechat" onClick={ouvrirWechat}>
@@ -233,7 +233,8 @@ function VoirFournisseur({ f, onFermer, onModifier }) {
           <Vignette chemin={f.wechat_qr} taille={96} onClick={() => setGrande({ liste: [f.wechat_qr], i: 0 })} alt="QR code WeChat" />
           <div style={{ display: 'grid', gap: 8 }}>
             <div className="aide" style={{ margin: 0 }}>
-              Pour l'ajouter : enregistre le QR dans tes photos, puis dans WeChat › Scanner › icône photo, choisis-le. Ou affiche-le en grand et scanne-le avec un autre téléphone.
+              « Ajouter sur WeChat » enregistre le QR dans tes photos et ouvre WeChat : touche <strong>+</strong> › <strong>Scanner</strong> › icône <strong>photo</strong> en bas, puis choisis le QR. (WeChat n'autorise pas une autre appli à ouvrir un contact directement.)
+              {f.wechat_lien ? ' QR vérifié ✓' : ''}
             </div>
             <button type="button" className="petit-bouton neutre" onClick={() => enregistrerQr(f)}>
               Enregistrer dans Photos
@@ -343,6 +344,14 @@ async function imageEnBase64(fichier) {
 
 const lienValide = (t) => (/^https?:\/\//i.test(t) ? t : `https://${t}`);
 
+// Ajouter sur WeChat : enregistre le QR dans Photos puis ouvre WeChat (scanner › album)
+async function ajouterWechat(f) {
+  await enregistrerQr(f);
+  setTimeout(() => {
+    window.location.href = 'weixin://';
+  }, 400);
+}
+
 // Partage du QR WeChat vers « Enregistrer l'image » (iPhone) ; sinon ouverture de l'image
 async function enregistrerQr(f) {
   const url = srcPhoto(f.wechat_qr);
@@ -428,8 +437,12 @@ function ModifierFournisseur({ f, toutesCats, salons, onFermer, onSupprime, peut
     site_web: '',
     produits: '',
     adresse_chinois: '',
+    whatsapp_qr: null,
+    whatsapp_lien: '',
+    wechat_lien: '',
     ...f
   }));
+  const [qrContact, setQrContact] = useState({});
   const [scan, setScan] = useState('');
   const [ops, setOps] = useState([]);
   const [erreur, setErreur] = useState('');
@@ -639,6 +652,35 @@ function ModifierFournisseur({ f, toutesCats, salons, onFermer, onSupprime, peut
       <Champ label="Site web">
         <input value={x.site_web || ''} onChange={maj('site_web')} inputMode="url" autoCapitalize="off" autoCorrect="off" />
       </Champ>
+      <div className="lab">QR code WhatsApp</div>
+      {x.whatsapp_qr ? (
+        <div className="avec-x" style={{ justifySelf: 'start' }}>
+          <Vignette chemin={x.whatsapp_qr} taille={110} alt="QR code WhatsApp" />
+          <button type="button" className="retirer" aria-label="Retirer le QR WhatsApp" onClick={() => setX((y) => ({ ...y, whatsapp_qr: null, whatsapp_lien: '' }))}>
+            ×
+          </button>
+        </div>
+      ) : (
+        <AjoutFichiers
+          accept="image/*"
+          unSeul
+          libelle="Photo du QR WhatsApp"
+          onFichiers={async (res) => {
+            setX((y) => ({ ...y, whatsapp_qr: res[0].chemin }));
+            setOps((o) => [...o, res[0].op]);
+            setQrContact((q) => ({ ...q, wa: 'Lecture du QR…' }));
+            const lu = await lireQr(res[0].original);
+            if (lu && /wa\.me|whatsapp\.com/i.test(lu)) {
+              const num = (lu.match(/wa\.me\/(\+?\d{6,})/i) || [])[1];
+              setX((y) => ({ ...y, whatsapp_lien: lu, whatsapp: y.whatsapp || (num ? `+${num.replace(/^\+/, '')}` : y.whatsapp) }));
+              setQrContact((q) => ({ ...q, wa: 'QR WhatsApp lu ✓ Le bouton WhatsApp ouvrira directement la discussion.' }));
+            } else {
+              setQrContact((q) => ({ ...q, wa: lu ? 'Ce QR n’est pas un QR WhatsApp.' : 'QR illisible : reprends la photo plus près, bien nette.' }));
+            }
+          }}
+        />
+      )}
+      {qrContact.wa && <div className="aide">{qrContact.wa}</div>}
       <div className="lab">QR code WeChat</div>
       {x.wechat_qr ? (
         <div className="avec-x" style={{ justifySelf: 'start' }}>
@@ -652,12 +694,21 @@ function ModifierFournisseur({ f, toutesCats, salons, onFermer, onSupprime, peut
           accept="image/*"
           unSeul
           libelle="Photo ou capture du QR WeChat"
-          onFichiers={(res) => {
+          onFichiers={async (res) => {
             setX((y) => ({ ...y, wechat_qr: res[0].chemin }));
             setOps((o) => [...o, res[0].op]);
+            setQrContact((q) => ({ ...q, wc: 'Lecture du QR…' }));
+            const lu = await lireQr(res[0].original);
+            if (lu && /wechat\.com|weixin\.qq\.com|wxp:\/\//i.test(lu)) {
+              setX((y) => ({ ...y, wechat_lien: lu }));
+              setQrContact((q) => ({ ...q, wc: 'QR WeChat lu et vérifié ✓' }));
+            } else {
+              setQrContact((q) => ({ ...q, wc: lu ? 'Ce QR n’est pas un QR WeChat de contact.' : 'QR illisible : reprends la photo plus près, bien nette (la photo est gardée).' }));
+            }
           }}
         />
       )}
+      {qrContact.wc && <div className="aide">{qrContact.wc}</div>}
       <div className="aide" style={{ marginTop: -4 }}>Prends en photo le QR affiché sur son téléphone (ou fais une capture d'écran).</div>
       <Champ label="Adresse">
         <textarea value={x.adresse || ''} onChange={maj('adresse')} rows={2} />
