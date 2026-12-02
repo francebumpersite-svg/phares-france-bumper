@@ -2,6 +2,7 @@
 // Visible seulement par les comptes qui ont l'accès (le patron et ceux à qui il le donne).
 import { useMemo, useRef, useState } from 'react';
 import { srcPhoto, useDonnees } from '../lib/donnees.jsx';
+import { appelFonction } from '../lib/supabase.js';
 import { dateCourte, lireQr, normaliser } from '../lib/outils.js';
 import { Champ, Feuille, Icone, PhotoGrande, Vide, Vignette } from '../composants/ui.jsx';
 
@@ -50,7 +51,7 @@ export default function Fournisseurs() {
       if (cat && !(f.categories || []).includes(cat)) return false;
       if (ville && f.ville !== ville) return false;
       if (salon && f.salon !== salon) return false;
-      if (n && !normaliser([f.nom, f.contact_nom, f.ville, f.adresse, f.salon, f.wechat, f.whatsapp, ...(f.categories || [])].join(' ')).includes(n)) return false;
+      if (n && !normaliser([f.nom, f.contact_nom, f.ville, f.adresse, f.salon, f.wechat, f.whatsapp, f.nom_chinois, f.telephone, f.email, f.produits, ...(f.categories || [])].join(' ')).includes(n)) return false;
       return true;
     });
   }, [liste, q, cat, ville, salon]);
@@ -250,7 +251,17 @@ function VoirFournisseur({ f, onFermer, onModifier }) {
           <Info l="WhatsApp" v={f.whatsapp} />
           <Info l="WeChat" v={f.wechat} />
         </div>
+        {f.nom_chinois && <Info l="Nom en chinois" v={f.nom_chinois} />}
+        {f.produits && <Info l="Ce qu'ils vendent" v={f.produits} />}
+        {(f.telephone || f.email) && (
+          <div className="deux">
+            <Info l="Téléphone" v={f.telephone ? <a href={`tel:${f.telephone.split('/')[0].replace(/[^\d+]/g, '')}`}>{f.telephone}</a> : null} />
+            <Info l="E-mail" v={f.email ? <a href={`mailto:${f.email}`}>{f.email}</a> : null} />
+          </div>
+        )}
+        {f.site_web && <Info l="Site web" v={<a href={lienValide(f.site_web)} target="_blank" rel="noreferrer">{f.site_web}</a>} />}
         <Info l="Adresse" v={[f.adresse, f.ville].filter(Boolean).join(', ')} />
+        {f.adresse_chinois && <Info l="Adresse en chinois (à montrer au taxi)" v={<span className="texte-chinois">{f.adresse_chinois}</span>} />}
         {f.lat != null && <div className="aide">Position GPS enregistrée.</div>}
         {(f.categories || []).length > 0 && (
           <div className="pastilles" style={{ marginTop: 0 }}>
@@ -293,10 +304,41 @@ function VoirFournisseur({ f, onFermer, onModifier }) {
           ))}
         </div>
       )}
+      {(f.carte_visite || []).length > 0 && (
+        <div className="bloc">
+          <h4>Carte de visite</h4>
+          <div className="galerie-mini" style={{ flexWrap: 'wrap' }}>
+            {f.carte_visite.map((c, i) => (
+              <Vignette key={c} chemin={c} taille={110} onClick={() => setGrande({ liste: f.carte_visite, i })} alt={`Carte de visite ${i + 1}`} />
+            ))}
+          </div>
+        </div>
+      )}
       <div className="aide">Ajouté le {dateCourte(f.created_at)}</div>
       {grande && <PhotoGrande chemins={grande.liste} depart={grande.i} onFermer={() => setGrande(null)} />}
     </Feuille>
   );
+}
+
+// Photo → base64 (réduite à 1600 px) pour la lecture de la carte
+async function imageEnBase64(fichier) {
+  const url = URL.createObjectURL(fichier);
+  try {
+    const img = await new Promise((ok, ko) => {
+      const i = new Image();
+      i.onload = () => ok(i);
+      i.onerror = ko;
+      i.src = url;
+    });
+    const r = Math.min(1, 1600 / Math.max(img.naturalWidth, img.naturalHeight));
+    const c = document.createElement('canvas');
+    c.width = Math.round(img.naturalWidth * r);
+    c.height = Math.round(img.naturalHeight * r);
+    c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+    return { b64: c.toDataURL('image/jpeg', 0.85).split(',')[1], type: 'image/jpeg' };
+  } finally {
+    URL.revokeObjectURL(url);
+  }
 }
 
 const lienValide = (t) => (/^https?:\/\//i.test(t) ? t : `https://${t}`);
@@ -379,8 +421,16 @@ function ModifierFournisseur({ f, toutesCats, salons, onFermer, onSupprime, peut
     catalogue: [],
     catalogue_qr: null,
     catalogue_lien: '',
+    carte_visite: [],
+    nom_chinois: '',
+    telephone: '',
+    email: '',
+    site_web: '',
+    produits: '',
+    adresse_chinois: '',
     ...f
   }));
+  const [scan, setScan] = useState('');
   const [ops, setOps] = useState([]);
   const [erreur, setErreur] = useState('');
   const [autreCat, setAutreCat] = useState('');
@@ -446,6 +496,60 @@ function ModifierFournisseur({ f, toutesCats, salons, onFermer, onSupprime, peut
         </>
       }
     >
+      <div className="scan-carte">
+        <div className="scan-titre">📇 Carte de visite</div>
+        {(x.carte_visite || []).length > 0 && (
+          <div className="galerie-mini" style={{ flexWrap: 'wrap' }}>
+            {x.carte_visite.map((c) => (
+              <div key={c} className="avec-x">
+                <Vignette chemin={c} taille={90} alt="Carte de visite" />
+                <button type="button" className="retirer" aria-label="Retirer cette photo de carte" onClick={() => setX((y) => ({ ...y, carte_visite: y.carte_visite.filter((z) => z !== c) }))}>
+                  ×
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+        <AjoutFichiers
+          grand={!(x.carte_visite || []).length}
+          accept="image/*"
+          libelle={(x.carte_visite || []).length ? 'Scanner une autre face' : 'Scanner une carte de visite'}
+          onFichiers={async (res) => {
+            setX((y) => ({ ...y, carte_visite: [...(y.carte_visite || []), ...res.map((r) => r.chemin)] }));
+            setOps((o) => [...o, ...res.map((r) => r.op)]);
+            setScan('Lecture et traduction de la carte…');
+            try {
+              const images = await Promise.all(res.map((r) => imageEnBase64(r.original)));
+              const r = await appelFonction('carte-visite', { images, categories: toutesCats });
+              const c = r.champs || {};
+              setX((y) => {
+                const z = { ...y };
+                for (const k of ['nom', 'nom_chinois', 'contact_nom', 'telephone', 'whatsapp', 'wechat', 'email', 'site_web', 'adresse', 'adresse_chinois', 'ville', 'produits']) {
+                  const v = typeof c[k] === 'string' ? c[k].trim() : '';
+                  if (v && v.toLowerCase() !== 'null' && !String(y[k] || '').trim()) {
+                    z[k] = v;
+                  }
+                }
+                if (Array.isArray(c.categories) && c.categories.length) z.categories = [...new Set([...(y.categories || []), ...c.categories])];
+                return z;
+              });
+              setScan('Carte lue et traduite ✓ Vérifie les champs avant d’enregistrer.');
+            } catch (e) {
+              const m = String(e?.message || e);
+              setScan(
+                m.includes('CLE_MANQUANTE')
+                  ? 'La photo de la carte est gardée, mais la lecture automatique n’est pas encore activée (clé Claude à ajouter une fois).'
+                  : m.includes('CLE_INVALIDE')
+                    ? 'La photo est gardée, mais la clé Claude est refusée : vérifie la clé dans les réglages du serveur.'
+                    : `La photo est gardée, mais je n’ai pas pu lire la carte : ${m}`
+              );
+            }
+          }}
+        />
+        {scan && <div className="aide">{scan}</div>}
+        {!scan && <div className="aide">Prends la carte en photo (recto, puis verso si besoin) : tout se remplit et se traduit en français.</div>}
+      </div>
+
       <div className="lab">Photos du stand</div>
       {x.photos.length > 0 && (
         <div className="galerie-mini" style={{ flexWrap: 'wrap' }}>
@@ -471,6 +575,12 @@ function ModifierFournisseur({ f, toutesCats, salons, onFermer, onSupprime, peut
 
       <Champ label="Nom du fournisseur">
         <input value={x.nom} onChange={maj('nom')} placeholder="Ex. Danyang Auto Lamp Co." />
+      </Champ>
+      <Champ label="Nom en chinois">
+        <input value={x.nom_chinois || ''} onChange={maj('nom_chinois')} placeholder="Rempli par la carte de visite" />
+      </Champ>
+      <Champ label="Ce qu'ils vendent">
+        <input value={x.produits || ''} onChange={maj('produits')} placeholder="Ex. phares adaptables, feux arrière" />
       </Champ>
       <Champ label="Salon où tu l'as rencontré">
         <input value={x.salon || ''} onChange={maj('salon')} list="liste-salons" />
@@ -518,6 +628,17 @@ function ModifierFournisseur({ f, toutesCats, salons, onFermer, onSupprime, peut
           <input value={x.wechat || ''} onChange={maj('wechat')} autoCapitalize="off" autoCorrect="off" />
         </Champ>
       </div>
+      <div className="deux">
+        <Champ label="Téléphone">
+          <input value={x.telephone || ''} onChange={maj('telephone')} inputMode="tel" />
+        </Champ>
+        <Champ label="E-mail">
+          <input value={x.email || ''} onChange={maj('email')} inputMode="email" autoCapitalize="off" autoCorrect="off" />
+        </Champ>
+      </div>
+      <Champ label="Site web">
+        <input value={x.site_web || ''} onChange={maj('site_web')} inputMode="url" autoCapitalize="off" autoCorrect="off" />
+      </Champ>
       <div className="lab">QR code WeChat</div>
       {x.wechat_qr ? (
         <div className="avec-x" style={{ justifySelf: 'start' }}>
@@ -540,6 +661,9 @@ function ModifierFournisseur({ f, toutesCats, salons, onFermer, onSupprime, peut
       <div className="aide" style={{ marginTop: -4 }}>Prends en photo le QR affiché sur son téléphone (ou fais une capture d'écran).</div>
       <Champ label="Adresse">
         <textarea value={x.adresse || ''} onChange={maj('adresse')} rows={2} />
+      </Champ>
+      <Champ label="Adresse en chinois (pour le taxi)">
+        <textarea value={x.adresse_chinois || ''} onChange={maj('adresse_chinois')} rows={2} />
       </Champ>
       <Champ label="Ville">
         <input value={x.ville || ''} onChange={maj('ville')} placeholder="Ex. Danyang, Guangzhou, Ningbo…" list="liste-villes" />

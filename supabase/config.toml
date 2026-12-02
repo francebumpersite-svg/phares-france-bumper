@@ -8,3 +8,6 @@ verify_jwt = false
 
 [functions.chiffre-affaires]
 verify_jwt = false
+
+[functions.carte-visite]
+verify_jwt = false

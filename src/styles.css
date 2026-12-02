@@ -342,3 +342,8 @@ header.top { flex-wrap: wrap; }
 .carnet-l2 { font-size: 13px; color: var(--texte); }
 .carnet-l3 { font-size: 11px; color: var(--texte-2); }
 .carnet-suppr { border: 0; background: var(--fond); width: 30px; height: 30px; border-radius: 50%; color: var(--texte-2); flex: none; }
+
+/* Carte de visite scannée */
+.scan-carte { border: 2px dashed var(--rouge); border-radius: 16px; padding: 12px; display: grid; gap: 8px; background: var(--rouge-pale); margin-bottom: 12px; }
+.scan-titre { font-weight: 800; color: var(--noir); }
+.texte-chinois { font-size: 18px; line-height: 1.5; }
