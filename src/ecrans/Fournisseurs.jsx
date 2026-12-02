@@ -164,7 +164,7 @@ function FicheFournisseur({ f, toutesCats, salons, onFermer }) {
         onFermer={onFermer}
         onModifier={() => setMode('modifier')}
         onSupprimer={
-          d.profil?.role === 'admin'
+          ['admin', 'chine'].includes(d.profil?.role)
             ? async () => {
                 if (!window.confirm(`Supprimer définitivement ${f.nom} ? Ses photos, sa carte de visite et son catalogue seront retirés de l'appli.`)) return;
                 await d.supprimerFournisseur(f.id);
@@ -174,7 +174,7 @@ function FicheFournisseur({ f, toutesCats, salons, onFermer }) {
         }
       />
     );
-  return <ModifierFournisseur f={f} toutesCats={toutesCats} salons={salons} onFermer={f.id ? () => setMode('voir') : onFermer} onSupprime={onFermer} peutSupprimer={d.profil?.role === 'admin'} />;
+  return <ModifierFournisseur f={f} toutesCats={toutesCats} salons={salons} onFermer={f.id ? () => setMode('voir') : onFermer} onSupprime={onFermer} peutSupprimer={['admin', 'chine'].includes(d.profil?.role)} />;
 }
 
 function VoirFournisseur({ f, onFermer, onModifier, onSupprimer }) {
