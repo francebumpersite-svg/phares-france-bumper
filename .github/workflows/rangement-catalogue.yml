@@ -1,0 +1,29 @@
+# Rangement ponctuel de 2 catalogues Shiyu dans la fiche « Phare adaptable mercedes vw ». Supprimé juste après.
+name: Rangement catalogue
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/rangement-catalogue.yml']
+permissions:
+  contents: read
+jobs:
+  ranger:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Ranger les catalogues
+        env:
+          TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          REF: ${{ secrets.SUPABASE_PROJECT_REF }}
+        run: |
+          set -e
+          CLE=$(curl -sS "https://api.supabase.com/v1/projects/$REF/api-keys?reveal=true" -H "Authorization: Bearer $TOKEN" | jq -r '.[] | select(.name=="service_role") | .api_key' | head -1)
+          [ -n "$CLE" ] || { echo "cle introuvable"; exit 1; }
+          echo "::add-mask::$CLE"
+          C1="fournisseurs/2026-12/885f9895-ec2e-45a9-99ed-957e1ad98ac9.pdf"; C2="fournisseurs/2026-12/ee1f65a8-4b16-4452-baac-ccf14972e903.pdf"
+          for x in "$C1:tmp-catalogues/shiyu-2027.pdf" "$C2:tmp-catalogues/shiyu-kits.pdf"; do
+            code=$(curl -sS -o /dev/null -w '%{http_code}' -X POST "https://$REF.supabase.co/storage/v1/object/photos/${x%%:*}" -H "Authorization: Bearer $CLE" -H "apikey: $CLE" -H "Content-Type: application/pdf" -H "x-upsert: true" --data-binary @"${x#*:}")
+            echo "envoi : $code"; [ "$code" = "200" ] || exit 1
+          done
+          SQL="update public.fournisseurs set catalogue = coalesce(catalogue,'[]'::jsonb) || jsonb_build_array(jsonb_build_object('chemin','$C1','type','pdf','nom','Catalogue Shiyu 2027 (kits carrosserie et phares).pdf'), jsonb_build_object('chemin','$C2','type','pdf','nom','Catalogue Shiyu 2027 Facelift (transformation nouveau modèle).pdf')), nom_chinois = coalesce(nullif(nom_chinois,''),'常州市时宇车业有限公司 (Changzhou Shiyu Auto Parts Co., Ltd — Shiyu Tuning)'), telephone = coalesce(nullif(telephone,''),'+86 519 8508 8508 / +86 519 8508 8518 (fixe) — fax +86 519 8324 7780'), email = coalesce(nullif(email,''),'sales@czshiyu.com'), site_web = coalesce(nullif(site_web,''),'www.czshiyu.com'), adresse = coalesce(nullif(adresse,''),'N°5 Jinjiang Road, bourg de Menghe, district de Xinbei, Changzhou, Jiangsu'), adresse_chinois = coalesce(nullif(adresse_chinois,''),'江苏省常州市新北区孟河镇锦江路5号'), ville = coalesce(nullif(ville,''),'Changzhou'), produits = coalesce(nullif(produits,''),'Kits carrosserie de transformation (ancien modèle vers nouveau) et phares LED : Mercedes, BMW, Porsche, Tesla…'), updated_at = now() where nom = 'Phare adaptable mercedes vw' returning id, nom, jsonb_array_length(catalogue) as nb"
+          curl -sS -X POST "https://api.supabase.com/v1/projects/$REF/database/query" -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d "$(jq -n --arg q "$SQL" '{query:$q}')"
