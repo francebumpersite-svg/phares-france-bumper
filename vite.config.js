@@ -20,6 +20,18 @@ export default defineConfig({
         start_url: './',
         scope: './',
         display: 'standalone',
+        // « Partager vers Phares » (Android) : catalogues reçus sur WhatsApp / WeChat
+        share_target: {
+          action: './partage-recu',
+          method: 'POST',
+          enctype: 'multipart/form-data',
+          params: {
+            title: 'titre',
+            text: 'texte',
+            url: 'lien',
+            files: [{ name: 'fichiers', accept: ['application/pdf', 'image/*', '.pdf'] }]
+          }
+        },
         background_color: '#F6F6F6',
         theme_color: '#1B1B1B',
         icons: [

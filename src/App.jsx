@@ -15,6 +15,7 @@ import Retours from './ecrans/Retours.jsx';
 import VenteVendeur from './ecrans/VenteVendeur.jsx';
 import Reglages from './ecrans/Reglages.jsx';
 import Homologation from './ecrans/Homologation.jsx';
+import PartageRecu, { lirePartage } from './composants/PartageRecu.jsx';
 import { Convertisseur, PastilleTaux } from './composants/Convertisseur.jsx';
 
 export default function App() {
@@ -65,6 +66,8 @@ function Coque() {
   const [onglet, setOnglet] = useState(null);
   const [menu, setMenu] = useState(false);
   const [conv, setConv] = useState(false);
+  const [partage, setPartage] = useState(null);
+  const [infoPartage, setInfoPartage] = useState('');
 
   const acces = !!profil?.acces_fournisseurs;
   const patron = role === 'admin' && !!profil?.est_patron;
@@ -141,6 +144,11 @@ function Coque() {
 
   const actif = onglets.find((o) => o.id === onglet) ? onglet : onglets[0]?.id;
 
+  // Catalogue reçu par « Partager vers Phares » (Android)
+  useEffect(() => {
+    if (!acces || !/[?&]partage=1/.test(window.location.search)) return;
+    lirePartage().then((p) => p && setPartage(p));
+  }, [acces]);
   if (!pret) return <p style={{ padding: 16 }}>Chargement…</p>;
   if (!profil) {
     return (
@@ -185,6 +193,21 @@ function Coque() {
         {voitTaux && <PastilleTaux onOuvrir={() => setConv(true)} />}
       </header>
       {conv && <Convertisseur onFermer={() => setConv(false)} />}
+      {partage && (
+        <PartageRecu
+          partage={partage}
+          onFini={(m) => {
+            setPartage(null);
+            setInfoPartage(m);
+            if (m) setOnglet('fournisseurs');
+          }}
+        />
+      )}
+      {infoPartage && (
+        <div className="bandeau ok" onClick={() => setInfoPartage('')}>
+          {infoPartage}
+        </div>
+      )}
 
       {(
         <div className="collant">

@@ -5,7 +5,7 @@ import { admin, appelant, cors, json } from "../_shared/commun.ts";
 
 const MODELES = [Deno.env.get("CARTE_MODELE"), "claude-sonnet-5-5", "claude-haiku-5-5"].filter(Boolean) as string[];
 
-const CONSIGNE = (categories: string[]) => `Tu lis une ou plusieurs photos de la carte de visite d'un fournisseur (souvent chinois, parfois en anglais).
+const CONSIGNE = () => `Tu lis une ou plusieurs photos de la carte de visite d'un fournisseur (souvent chinois, parfois en anglais).
 Réponds UNIQUEMENT avec un objet JSON (sans texte autour, sans balises), avec ces clés :
 {
   "nom": "nom de la société en français ou en lettres latines (nom anglais de la carte s'il existe, sinon traduction française claire)",
@@ -19,8 +19,7 @@ Réponds UNIQUEMENT avec un objet JSON (sans texte autour, sans balises), avec c
   "adresse": "adresse complète traduite en français (rue, quartier, ville, province)",
   "adresse_chinois": "adresse exactement en caractères chinois telle qu'écrite, sinon null",
   "ville": "ville seule, en français/pinyin (ex. Danyang, Canton, Ningbo)",
-  "produits": "ce que vend la société, traduit en français, en une phrase courte",
-  "categories": ["choisis seulement parmi cette liste celles qui correspondent aux produits : ${categories.join(" | ")}"]
+  "produits": "ce que vend la société, traduit en français, en une phrase courte"
 }
 Ne devine pas : mets null quand une information n'est pas sur la carte. Recopie les numéros sans les modifier.`;
 
@@ -38,14 +37,13 @@ Deno.serve(async (req) => {
   const corps = await req.json().catch(() => ({}));
   const images = (Array.isArray(corps.images) ? corps.images : []).slice(0, 3);
   if (!images.length) return json({ erreur: "Aucune photo reçue." }, 400);
-  const categories = (Array.isArray(corps.categories) ? corps.categories : []).map(String).slice(0, 40);
 
   const contenu = [
     ...images.map((im: { b64: string; type?: string }) => ({
       type: "image",
       source: { type: "base64", media_type: im.type || "image/jpeg", data: String(im.b64) },
     })),
-    { type: "text", text: CONSIGNE(categories) },
+    { type: "text", text: CONSIGNE() },
   ];
 
   let dernier = "";
@@ -67,7 +65,7 @@ Deno.serve(async (req) => {
     if (!m) return json({ erreur: "Carte illisible, reprends une photo plus nette." }, 400);
     try {
       const champs = JSON.parse(m[0]);
-      if (Array.isArray(champs.categories)) champs.categories = champs.categories.filter((c: string) => categories.includes(c));
+      delete champs.categories;
       return json({ ok: true, champs, modele });
     } catch {
       return json({ erreur: "Carte illisible, reprends une photo plus nette." }, 400);

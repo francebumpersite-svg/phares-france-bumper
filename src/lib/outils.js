@@ -167,3 +167,10 @@ export const qte = (p) => {
   const n = Math.round(Number(v));
   return Number.isFinite(n) ? Math.max(0, n) : 1;
 };
+
+// Premier lien trouvé dans un texte (message WeChat / WhatsApp copié)
+export function premierLien(texte) {
+  if (!texte) return null;
+  const m = String(texte).match(/https?:\/\/[^\s<>"'，。）)]+/i) || String(texte).match(/\b(?:www\.)[^\s<>"'，。）)]+/i);
+  return m ? m[0].replace(/[.,;!?]+$/, '') : null;
+}

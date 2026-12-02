@@ -3,7 +3,7 @@
 import { useMemo, useRef, useState } from 'react';
 import { srcPhoto, useDonnees } from '../lib/donnees.jsx';
 import { appelFonction } from '../lib/supabase.js';
-import { dateCourte, lireQr, normaliser } from '../lib/outils.js';
+import { dateCourte, lireQr, normaliser, premierLien } from '../lib/outils.js';
 import { Champ, Feuille, Icone, PhotoGrande, Vide, Vignette } from '../composants/ui.jsx';
 
 export const CATEGORIES = ['Pare-choc adaptable', 'Phare adaptable', 'Phares cassés', 'Pièces carrosserie', 'Pneus', 'Matériel garage', 'Robot', 'Accessoires'];
@@ -533,7 +533,7 @@ function ModifierFournisseur({ f, toutesCats, salons, onFermer, onSupprime, peut
             setScan('Lecture et traduction de la carte…');
             try {
               const images = await Promise.all(res.map((r) => imageEnBase64(r.original)));
-              const r = await appelFonction('carte-visite', { images, categories: toutesCats });
+              const r = await appelFonction('carte-visite', { images });
               const c = r.champs || {};
               setX((y) => {
                 const z = { ...y };
@@ -543,10 +543,9 @@ function ModifierFournisseur({ f, toutesCats, salons, onFermer, onSupprime, peut
                     z[k] = v;
                   }
                 }
-                if (Array.isArray(c.categories) && c.categories.length) z.categories = [...new Set([...(y.categories || []), ...c.categories])];
                 return z;
               });
-              setScan('Carte lue et traduite ✓ Vérifie les champs avant d’enregistrer.');
+              setScan('Carte lue et traduite ✓ Choisis la catégorie toi-même, vérifie les champs puis enregistre.');
             } catch (e) {
               const m = String(e?.message || e);
               setScan(
@@ -560,7 +559,7 @@ function ModifierFournisseur({ f, toutesCats, salons, onFermer, onSupprime, peut
           }}
         />
         {scan && <div className="aide">{scan}</div>}
-        {!scan && <div className="aide">Prends la carte en photo (recto, puis verso si besoin) : tout se remplit et se traduit en français.</div>}
+        {!scan && <div className="aide">Prends la carte en photo (recto, puis verso si besoin) : tout se remplit et se traduit en français. La catégorie, c’est toi qui la choisis.</div>}
       </div>
 
       <div className="lab">Photos du stand</div>
@@ -770,7 +769,27 @@ function ModifierFournisseur({ f, toutesCats, salons, onFermer, onSupprime, peut
       )}
       {qrMsg && <div className="aide">{qrMsg}</div>}
       <Champ label="Lien du catalogue">
-        <input value={x.catalogue_lien || ''} onChange={maj('catalogue_lien')} inputMode="url" autoCapitalize="off" autoCorrect="off" placeholder="Rempli tout seul si le QR est lu" />
+        <div className="avec-bouton">
+          <input value={x.catalogue_lien || ''} onChange={maj('catalogue_lien')} inputMode="url" autoCapitalize="off" autoCorrect="off" placeholder="Copie le lien dans WeChat / WhatsApp puis « Coller »" />
+          <button
+            type="button"
+            className="petit-bouton"
+            onClick={async () => {
+              try {
+                const t = await navigator.clipboard.readText();
+                const l = premierLien(t);
+                if (l) {
+                  setX((y) => ({ ...y, catalogue_lien: l }));
+                  setQrMsg('Lien collé ✓');
+                } else setQrMsg('Aucun lien dans ce que tu as copié.');
+              } catch {
+                setQrMsg('Le téléphone a refusé le collage : appuie longtemps dans la case puis « Coller ».');
+              }
+            }}
+          >
+            Coller le lien
+          </button>
+        </div>
       </Champ>
       <div className="lab">Pages ou PDF du catalogue</div>
       {x.catalogue.length > 0 && (

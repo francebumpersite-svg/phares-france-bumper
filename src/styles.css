@@ -347,3 +347,9 @@ header.top { flex-wrap: wrap; }
 .scan-carte { border: 2px dashed var(--rouge); border-radius: 16px; padding: 12px; display: grid; gap: 8px; background: var(--rouge-pale); margin-bottom: 12px; }
 .scan-titre { font-weight: 800; color: var(--noir); }
 .texte-chinois { font-size: 18px; line-height: 1.5; }
+
+/* Catalogue reçu (partage Android) */
+.liste-choix { display: grid; gap: 6px; max-height: 40vh; overflow: auto; }
+.choix-fourn { text-align: left; border: 1px solid var(--ligne); background: var(--carte); border-radius: 12px; padding: 10px 12px; display: grid; gap: 2px; min-height: 48px; }
+.choix-fourn span { font-size: 12px; color: var(--texte-2); }
+.bandeau.ok { background: var(--vert-pale); color: var(--vert-texte); }
