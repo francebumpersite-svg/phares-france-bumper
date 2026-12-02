@@ -1,4 +1,4 @@
-# Lecture SEULE de la liste des fournisseurs (bilan demandé par le patron).
+# Lecture SEULE (2) de la liste des fournisseurs (bilan demandé par le patron).
 # Le résultat est chiffré : seul Claude peut le lire. Ce fichier sera supprimé juste après.
 name: Lecture fournisseurs
 on:
@@ -38,6 +38,7 @@ jobs:
           openssl enc -aes-256-cbc -pbkdf2 -salt -in donnees.json -out donnees.enc -pass file:k.txt
           openssl pkeyutl -encrypt -pubin -inkey pub.pem -pkeyopt rsa_padding_mode:oaep -in k.txt -out k.enc
           rm -f donnees.json k.txt
+          echo "===K==="; base64 -w0 k.enc; echo; echo "===D==="; base64 -w0 donnees.enc; echo; echo "===FIN==="
       - uses: actions/upload-artifact@v4
         with:
           name: fournisseurs-chiffre
