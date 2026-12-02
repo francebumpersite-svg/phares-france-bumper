@@ -157,11 +157,27 @@ function Etoiles({ valeur, onChange, petit }) {
 function FicheFournisseur({ f, toutesCats, salons, onFermer }) {
   const d = useDonnees();
   const [mode, setMode] = useState(f.id ? 'voir' : 'modifier');
-  if (mode === 'voir') return <VoirFournisseur f={f} onFermer={onFermer} onModifier={() => setMode('modifier')} />;
+  if (mode === 'voir')
+    return (
+      <VoirFournisseur
+        f={f}
+        onFermer={onFermer}
+        onModifier={() => setMode('modifier')}
+        onSupprimer={
+          d.profil?.role === 'admin'
+            ? async () => {
+                if (!window.confirm(`Supprimer définitivement ${f.nom} ? Ses photos, sa carte de visite et son catalogue seront retirés de l'appli.`)) return;
+                await d.supprimerFournisseur(f.id);
+                onFermer();
+              }
+            : null
+        }
+      />
+    );
   return <ModifierFournisseur f={f} toutesCats={toutesCats} salons={salons} onFermer={f.id ? () => setMode('voir') : onFermer} onSupprime={onFermer} peutSupprimer={d.profil?.role === 'admin'} />;
 }
 
-function VoirFournisseur({ f, onFermer, onModifier }) {
+function VoirFournisseur({ f, onFermer, onModifier, onSupprimer }) {
   const [vue, setVue] = useState(0);
   const [grande, setGrande] = useState(null);
   const [copie, setCopie] = useState(false);
@@ -185,9 +201,16 @@ function VoirFournisseur({ f, onFermer, onModifier }) {
       titre={f.nom}
       onFermer={onFermer}
       pied={
-        <button type="button" className="btn btn-rouge btn-plein" onClick={onModifier}>
-          Modifier ce fournisseur
-        </button>
+        <div className={onSupprimer ? 'deux' : ''}>
+          {onSupprimer && (
+            <button type="button" className="btn btn-danger" onClick={onSupprimer}>
+              Supprimer
+            </button>
+          )}
+          <button type="button" className="btn btn-rouge btn-plein" onClick={onModifier}>
+            Modifier ce fournisseur
+          </button>
+        </div>
       }
     >
       {photos.length > 0 && (
