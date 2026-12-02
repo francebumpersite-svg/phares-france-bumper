@@ -353,3 +353,7 @@ header.top { flex-wrap: wrap; }
 .choix-fourn { text-align: left; border: 1px solid var(--ligne); background: var(--carte); border-radius: 12px; padding: 10px 12px; display: grid; gap: 2px; min-height: 48px; }
 .choix-fourn span { font-size: 12px; color: var(--texte-2); }
 .bandeau.ok { background: var(--vert-pale); color: var(--vert-texte); }
+
+/* Onglet Fournisseurs mis en avant */
+.onglet.onglet-vedette { background: var(--rouge); border-color: var(--rouge); color: #111; font-weight: 800; }
+.onglet.onglet-vedette[aria-selected='true'] { background: var(--rouge); color: #111; box-shadow: 0 0 0 3px rgba(17, 17, 17, 0.85); }

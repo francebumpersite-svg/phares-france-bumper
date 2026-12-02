@@ -77,7 +77,8 @@ function Coque() {
       const i = base.findIndex((x) => x.id === 'reglages');
       base = i < 0 ? [...base, o] : [...base.slice(0, i), o, ...base.slice(i)];
     };
-    if (acces) ajouter({ id: 'fournisseurs', label: 'Fournisseurs' });
+    // Fournisseurs : en premier, bien visible (rouge)
+    if (acces) base = [{ id: 'fournisseurs', label: 'Fournisseurs', vedette: true }, ...base];
     // Chiffre d'affaires : seulement le patron
     if (patron) ajouter({ id: 'chiffre', label: "Chiffre d'affaires" });
     // Homologation phares : pour tout le monde (aussi Moussa)
@@ -213,7 +214,7 @@ function Coque() {
         <div className="collant">
           <nav className="onglets" role="tablist" aria-label="Onglets">
             {onglets.map((o) => (
-              <button key={o.id} type="button" role="tab" className="onglet" aria-selected={actif === o.id} onClick={() => { setOnglet(o.id); window.scrollTo(0, 0); }}>
+              <button key={o.id} type="button" role="tab" className={o.vedette ? 'onglet onglet-vedette' : 'onglet'} aria-selected={actif === o.id} onClick={() => { setOnglet(o.id); window.scrollTo(0, 0); }}>
                 {o.label}
                 {compte[o.id] > 0 && <span className="n">{compte[o.id]}</span>}
               </button>

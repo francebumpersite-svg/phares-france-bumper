@@ -26,7 +26,8 @@ const garderSalon = (s) => {
 };
 
 const chiffres = (t) => String(t || '').replace(/[^\d]/g, '');
-export const lienWhatsapp = (num) => `https://wa.me/${chiffres(num)}`;
+// wa.me veut l'indicatif sans « 00 » devant (0086… → 86…)
+export const lienWhatsapp = (num) => `https://wa.me/${chiffres(num).replace(/^0+/, '')}`;
 const lienCarte = (f) =>
   f.lat != null && f.lng != null
     ? `https://maps.apple.com/?ll=${f.lat},${f.lng}&q=${encodeURIComponent(f.nom || 'Fournisseur')}`
