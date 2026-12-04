@@ -1,0 +1,29 @@
+# Rangement ponctuel de la liste Chengjie dans la fiche « Changzhou Chengjie Porsche parechocs et phares ». Supprimé juste après.
+name: Rangement catalogue
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/rangement-catalogue.yml']
+permissions:
+  contents: read
+jobs:
+  ranger:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Ranger le catalogue
+        env:
+          TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          REF: ${{ secrets.SUPABASE_PROJECT_REF }}
+        run: |
+          set -e
+          CLE=$(curl -sS "https://api.supabase.com/v1/projects/$REF/api-keys?reveal=true" -H "Authorization: Bearer $TOKEN" | jq -r '.[] | select(.name=="service_role") | .api_key' | head -1)
+          [ -n "$CLE" ] || { echo "cle introuvable"; exit 1; }
+          echo "::add-mask::$CLE"
+          C1="fournisseurs/2026-12/21db7526-869a-415a-bfcc-2bf5cceff0da.pdf"; C2="fournisseurs/2026-12/fc880a3b-40bd-4eaa-bc60-918ef1df3cb6.xlsx"
+          code=$(curl -sS -o /dev/null -w '%{http_code}' -X POST "https://$REF.supabase.co/storage/v1/object/photos/$C1" -H "Authorization: Bearer $CLE" -H "apikey: $CLE" -H "Content-Type: application/pdf" -H "x-upsert: true" --data-binary @tmp-catalogues/chengjie.pdf)
+          echo "envoi : $code"; [ "$code" = "200" ] || exit 1
+          code=$(curl -sS -o /dev/null -w '%{http_code}' -X POST "https://$REF.supabase.co/storage/v1/object/photos/$C2" -H "Authorization: Bearer $CLE" -H "apikey: $CLE" -H "Content-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" -H "x-upsert: true" --data-binary @tmp-catalogues/chengjie.xlsx)
+          echo "envoi : $code"; [ "$code" = "200" ] || exit 1
+          SQL="update public.fournisseurs set catalogue = coalesce(catalogue,'[]'::jsonb) || jsonb_build_array(jsonb_build_object('chemin','$C1','type','pdf','nom','Liste pièces Porsche Chengjie (PDF).pdf'), jsonb_build_object('chemin','$C2','type','pdf','nom','Liste pièces Porsche Chengjie avec prix des kits (Excel).xlsx')), updated_at = now() where nom = 'Changzhou Chengjie Porsche parechocs et phares' returning id, nom, jsonb_array_length(catalogue) as nb"
+          curl -sS -X POST "https://api.supabase.com/v1/projects/$REF/database/query" -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d "$(jq -n --arg q "$SQL" '{query:$q}')"
