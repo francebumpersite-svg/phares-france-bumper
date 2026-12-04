@@ -1,0 +1,29 @@
+# Rangement ponctuel des 2 catalogues Jinchi dans la fiche « Jinchi phares et pieces reconditionnees ». Supprimé juste après.
+name: Rangement catalogue
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/rangement-catalogue.yml']
+permissions:
+  contents: read
+jobs:
+  ranger:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Ranger les catalogues
+        env:
+          TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          REF: ${{ secrets.SUPABASE_PROJECT_REF }}
+        run: |
+          set -e
+          CLE=$(curl -sS "https://api.supabase.com/v1/projects/$REF/api-keys?reveal=true" -H "Authorization: Bearer $TOKEN" | jq -r '.[] | select(.name=="service_role") | .api_key' | head -1)
+          [ -n "$CLE" ] || { echo "cle introuvable"; exit 1; }
+          echo "::add-mask::$CLE"
+          C1="fournisseurs/2026-12/45244ae3-3066-4a3a-8678-384d0ed5292a.pdf"; C2="fournisseurs/2026-12/ec5c3fea-6dec-42ac-abc9-9569cd1ee844.pdf"
+          for x in "$C1:tmp-catalogues/jinchi-b.pdf" "$C2:tmp-catalogues/jinchi-a.pdf"; do
+            code=$(curl -sS -o /dev/null -w '%{http_code}' -X POST "https://$REF.supabase.co/storage/v1/object/photos/${x%%:*}" -H "Authorization: Bearer $CLE" -H "apikey: $CLE" -H "Content-Type: application/pdf" -H "x-upsert: true" --data-binary @"${x#*:}")
+            echo "envoi : $code"; [ "$code" = "200" ] || exit 1
+          done
+          SQL="update public.fournisseurs set catalogue = coalesce(catalogue,'[]'::jsonb) || jsonb_build_array(jsonb_build_object('chemin','$C1','type','pdf','nom','Catalogue Jinchi (pièces reconditionnées par marque : Audi, Mercedes, BMW, Tesla, Volvo, Porsche, Land Rover, Jaguar…).pdf'), jsonb_build_object('chemin','$C2','type','pdf','nom','Présentation Jinchi (société et gamme : phares, pare-chocs, ailes, portes, capots, jantes, crémaillères, amortisseurs, alternateurs, compresseurs).pdf')), nom_chinois = coalesce(nullif(nom_chinois,''),'上海锦持汽车零部件再制造有限公司 (Shanghai Jinchi Auto Parts Remanufacturing Co., Ltd)'), whatsapp = coalesce(nullif(whatsapp,''),'+8615316812603'), wechat = coalesce(nullif(wechat,''),'15316812603'), telephone = coalesce(nullif(telephone,''),'Export : +86 153 1681 2603 / +86 181 2133 8972 — Chine : +86 181 1615 2978 / +86 153 0166 2237 — standard 400-160-9559'), email = coalesce(nullif(email,''),'leon@jcrestorer.com / taobaogen@jcrestorer.com'), site_web = coalesce(nullif(site_web,''),'www.jcrestorer.com'), adresse = coalesce(nullif(adresse,''),'Usine 1 : 5033 Luoshan Road, Pudong, Shanghai — Usine 2 : 600 Xinyuan South Road, Nicheng, Lingang, Shanghai'), adresse_chinois = coalesce(nullif(adresse_chinois,''),'上海市浦东新区罗山路5033号 / 上海市临港新片区泥城镇新元南路600号'), ville = coalesce(nullif(ville,''),'Shanghai'), updated_at = now() where nom like 'Jinchi phares et pieces%' returning id, nom, whatsapp, wechat, jsonb_array_length(catalogue) as nb"
+          curl -sS -X POST "https://api.supabase.com/v1/projects/$REF/database/query" -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d "$(jq -n --arg q "$SQL" '{query:$q}')"
