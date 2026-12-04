@@ -1,0 +1,29 @@
+# Rangement ponctuel des 2 catalogues Tianchen dans la fiche « Phares Volkswagen Tianchen Vehicle Parts ». Supprimé juste après.
+name: Rangement catalogue
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/rangement-catalogue.yml']
+permissions:
+  contents: read
+jobs:
+  ranger:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Ranger les catalogues
+        env:
+          TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          REF: ${{ secrets.SUPABASE_PROJECT_REF }}
+        run: |
+          set -e
+          CLE=$(curl -sS "https://api.supabase.com/v1/projects/$REF/api-keys?reveal=true" -H "Authorization: Bearer $TOKEN" | jq -r '.[] | select(.name=="service_role") | .api_key' | head -1)
+          [ -n "$CLE" ] || { echo "cle introuvable"; exit 1; }
+          echo "::add-mask::$CLE"
+          C1="fournisseurs/2026-12/0870a85e-b918-4699-bf6b-9896c3a98b6a.pdf"; C2="fournisseurs/2026-12/8405d490-c32c-461b-8ae4-5a24f069e809.pdf"
+          for x in "$C1:tmp-catalogues/tc-oe.pdf" "$C2:tmp-catalogues/tc-tuning.pdf"; do
+            code=$(curl -sS -o /dev/null -w '%{http_code}' -X POST "https://$REF.supabase.co/storage/v1/object/photos/${x%%:*}" -H "Authorization: Bearer $CLE" -H "apikey: $CLE" -H "Content-Type: application/pdf" -H "x-upsert: true" --data-binary @"${x#*:}")
+            echo "envoi : $code"; [ "$code" = "200" ] || exit 1
+          done
+          SQL="update public.fournisseurs set catalogue = coalesce(catalogue,'[]'::jsonb) || jsonb_build_array(jsonb_build_object('chemin','$C1','type','pdf','nom','Catalogue Tianchen 2027 OE (phares, feux, rétros, pare-chocs — VW, Audi, Skoda, Opel, Peugeot, Mercedes).pdf'), jsonb_build_object('chemin','$C2','type','pdf','nom','Catalogue Tianchen 2027 Tuning (kits R-Line, R, GTI — Golf, Tiguan, T-Roc, Taigo, T6…).pdf')), nom_chinois = coalesce(nullif(nom_chinois,''),'常州市天辰车辆部件有限公司 (Changzhou Tianchen Vehicle Parts Co., Ltd)'), telephone = coalesce(nullif(telephone,''),'+86 519 8324 1989 / +86 519 8324 2989 (fixe)'), email = coalesce(nullif(email,''),'lyh@czpll.com'), site_web = coalesce(nullif(site_web,''),'www.czpll.com'), adresse = coalesce(nullif(adresse,''),'N° 98 Taihangshan Road, Xixiashu, district de Xinbei, Changzhou, Jiangsu'), adresse_chinois = coalesce(nullif(adresse_chinois,''),'江苏省常州市新北区西夏墅镇太行山路98号'), updated_at = now() where nom like 'Phares Volkswagen Tianchen%' returning id, nom, jsonb_array_length(catalogue) as nb"
+          curl -sS -X POST "https://api.supabase.com/v1/projects/$REF/database/query" -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d "$(jq -n --arg q "$SQL" '{query:$q}')"
