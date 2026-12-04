@@ -1,0 +1,27 @@
+# Rangement ponctuel du catalogue Zhongyi dans la fiche « Jiepai Zhongyi wolkswagen pieces carrosserie ». Supprimé juste après.
+name: Rangement catalogue
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/rangement-catalogue.yml']
+permissions:
+  contents: read
+jobs:
+  ranger:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Ranger le catalogue
+        env:
+          TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          REF: ${{ secrets.SUPABASE_PROJECT_REF }}
+        run: |
+          set -e
+          CLE=$(curl -sS "https://api.supabase.com/v1/projects/$REF/api-keys?reveal=true" -H "Authorization: Bearer $TOKEN" | jq -r '.[] | select(.name=="service_role") | .api_key' | head -1)
+          [ -n "$CLE" ] || { echo "cle introuvable"; exit 1; }
+          echo "::add-mask::$CLE"
+          C1="fournisseurs/2026-12/d9c0c419-de07-452c-8038-e72f215bdea4.pdf"
+          code=$(curl -sS -o /dev/null -w '%{http_code}' -X POST "https://$REF.supabase.co/storage/v1/object/photos/$C1" -H "Authorization: Bearer $CLE" -H "apikey: $CLE" -H "Content-Type: application/pdf" -H "x-upsert: true" --data-binary @tmp-catalogues/zhongyi.pdf)
+          echo "envoi : $code"; [ "$code" = "200" ] || exit 1
+          SQL="update public.fournisseurs set catalogue = coalesce(catalogue,'[]'::jsonb) || jsonb_build_array(jsonb_build_object('chemin','$C1','type','pdf','nom','Catalogue Zhongyi 2027 (phares, feux, calandres, grilles, supports — VW, Seat, Amarok).pdf')), nom_chinois = coalesce(nullif(nom_chinois,''),'丹阳市界牌镇众谊汽车饰件厂 (Danyang Jiepai Zhongyi Auto Trim Factory)'), telephone = coalesce(nullif(telephone,''),'+86 139 0529 2055 / +86 139 0529 2355 (portables) — fixe +86 511 8638 7074'), email = coalesce(nullif(email,''),'1172927393@qq.com'), site_web = coalesce(nullif(site_web,''),'www.jsdyzy.cn'), adresse = coalesce(nullif(adresse,''),'N° 6 Jiepai Construction, bourg de Jiepai, Danyang, Jiangsu'), adresse_chinois = coalesce(nullif(adresse_chinois,''),'江苏省丹阳市界牌镇界牌建设6号'), updated_at = now() where nom like 'Jiepai Zhongyi%' returning id, nom, jsonb_array_length(catalogue) as nb"
+          curl -sS -X POST "https://api.supabase.com/v1/projects/$REF/database/query" -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d "$(jq -n --arg q "$SQL" '{query:$q}')"
