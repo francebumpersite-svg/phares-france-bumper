@@ -1,0 +1,27 @@
+# Rangement ponctuel de la liste de prix Baojun dans la fiche « Pare choc bmw Changzhou Baojun ». Supprimé juste après.
+name: Rangement catalogue
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/rangement-catalogue.yml']
+permissions:
+  contents: read
+jobs:
+  ranger:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Ranger le catalogue
+        env:
+          TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          REF: ${{ secrets.SUPABASE_PROJECT_REF }}
+        run: |
+          set -e
+          CLE=$(curl -sS "https://api.supabase.com/v1/projects/$REF/api-keys?reveal=true" -H "Authorization: Bearer $TOKEN" | jq -r '.[] | select(.name=="service_role") | .api_key' | head -1)
+          [ -n "$CLE" ] || { echo "cle introuvable"; exit 1; }
+          echo "::add-mask::$CLE"
+          C1="fournisseurs/2026-12/ea3ff8a3-26cd-4c0b-9c6f-e47fc1d7f011.xlsx"
+          code=$(curl -sS -o /dev/null -w '%{http_code}' -X POST "https://$REF.supabase.co/storage/v1/object/photos/$C1" -H "Authorization: Bearer $CLE" -H "apikey: $CLE" -H "Content-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" -H "x-upsert: true" --data-binary @tmp-catalogues/baojun.xlsx)
+          echo "envoi : $code"; [ "$code" = "200" ] || exit 1
+          SQL="update public.fournisseurs set catalogue = coalesce(catalogue,'[]'::jsonb) || jsonb_build_array(jsonb_build_object('chemin','$C1','type','pdf','nom','Liste de prix Baojun BMW mars 2026 — 7 500 pièces avec photos et prix en ¥ (Excel).xlsx')), wechat = coalesce(nullif(wechat,''),'18015065469'), email = coalesce(nullif(email,''),'baomaosales@163.com'), updated_at = now() where nom like 'Pare choc bmw Changzhou Baojun%' returning id, nom, wechat, jsonb_array_length(catalogue) as nb"
+          curl -sS -X POST "https://api.supabase.com/v1/projects/$REF/database/query" -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d "$(jq -n --arg q "$SQL" '{query:$q}')"
