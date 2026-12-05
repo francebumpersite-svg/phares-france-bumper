@@ -1,0 +1,27 @@
+# Rangement ponctuel du catalogue Dynico dans la fiche « Jiangsu Tianqing (DYNICO) ». Supprimé juste après.
+name: Rangement catalogue
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/rangement-catalogue.yml']
+permissions:
+  contents: read
+jobs:
+  ranger:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Ranger le catalogue
+        env:
+          TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          REF: ${{ secrets.SUPABASE_PROJECT_REF }}
+        run: |
+          set -e
+          CLE=$(curl -sS "https://api.supabase.com/v1/projects/$REF/api-keys?reveal=true" -H "Authorization: Bearer $TOKEN" | jq -r '.[] | select(.name=="service_role") | .api_key' | head -1)
+          [ -n "$CLE" ] || { echo "cle introuvable"; exit 1; }
+          echo "::add-mask::$CLE"
+          C1="fournisseurs/2026-12/a4d585ae-e6ab-4aee-b534-17e437a21c35.pdf"
+          code=$(curl -sS -o /dev/null -w '%{http_code}' -X POST "https://$REF.supabase.co/storage/v1/object/photos/$C1" -H "Authorization: Bearer $CLE" -H "apikey: $CLE" -H "Content-Type: application/pdf" -H "x-upsert: true" --data-binary @tmp-catalogues/dynico.pdf)
+          echo "envoi : $code"; [ "$code" = "200" ] || exit 1
+          SQL="update public.fournisseurs set catalogue = coalesce(catalogue,'[]'::jsonb) || jsonb_build_array(jsonb_build_object('chemin','$C1','type','pdf','nom','Catalogue Dynico 2026 (pare-chocs et pièces carrosserie VW, Audi, Skoda, Seat).pdf')), nom_chinois = coalesce(nullif(nom_chinois,''),'江苏天青汽车部件有限公司 (Jiangsu Tianqing Auto Parts Co., Ltd)'), telephone = coalesce(nullif(telephone,''),'+86 152 6119 5539 — fixe +86 511 8630 6686'), email = coalesce(nullif(email,''),'dy_nicole@hotmail.com'), site_web = coalesce(nullif(site_web,''),'www.dynico.com.cn'), adresse = coalesce(nullif(adresse,''),'Zhongxing Road, Yaoqiao, nouveau district de Zhenjiang, Jiangsu'), adresse_chinois = coalesce(nullif(adresse_chinois,''),'江苏省镇江市新区姚桥镇中兴路'), ville = coalesce(nullif(ville,''),'Zhenjiang'), updated_at = now() where nom like 'Jiangsu Tianqing%' returning id, nom, jsonb_array_length(catalogue) as nb"
+          curl -sS -X POST "https://api.supabase.com/v1/projects/$REF/database/query" -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d "$(jq -n --arg q "$SQL" '{query:$q}')"
