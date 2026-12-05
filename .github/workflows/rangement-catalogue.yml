@@ -1,0 +1,27 @@
+# Rangement ponctuel du catalogue Bofan dans la fiche « Kite urus et classe g Changzhou Bofan ». Supprimé juste après.
+name: Rangement catalogue
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/rangement-catalogue.yml']
+permissions:
+  contents: read
+jobs:
+  ranger:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Ranger le catalogue
+        env:
+          TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          REF: ${{ secrets.SUPABASE_PROJECT_REF }}
+        run: |
+          set -e
+          CLE=$(curl -sS "https://api.supabase.com/v1/projects/$REF/api-keys?reveal=true" -H "Authorization: Bearer $TOKEN" | jq -r '.[] | select(.name=="service_role") | .api_key' | head -1)
+          [ -n "$CLE" ] || { echo "cle introuvable"; exit 1; }
+          echo "::add-mask::$CLE"
+          C1="fournisseurs/2026-12/b7c33262-9657-408e-b217-ba8e3192259e.pdf"
+          code=$(curl -sS -o /dev/null -w '%{http_code}' -X POST "https://$REF.supabase.co/storage/v1/object/photos/$C1" -H "Authorization: Bearer $CLE" -H "apikey: $CLE" -H "Content-Type: application/pdf" -H "x-upsert: true" --data-binary @tmp-catalogues/bofan.pdf)
+          echo "envoi : $code"; [ "$code" = "200" ] || exit 1
+          SQL="update public.fournisseurs set catalogue = coalesce(catalogue,'[]'::jsonb) || jsonb_build_array(jsonb_build_object('chemin','$C1','type','pdf','nom','Catalogue Bofan ASPP 2027 (kits sport : calandres, lames, diffuseurs, becquets — BMW, Mercedes, Audi, Porsche, Li Auto…).pdf')), email = coalesce(nullif(email,''),'sale2@bofanauto.com'), site_web = coalesce(nullif(site_web,''),'www.bofantuning.com'), adresse = coalesce(nullif(adresse,''),'N° 10 Qinghe Road, district de Xinbei, Changzhou, Jiangsu'), updated_at = now() where nom like 'Kite urus et classe g Changzhou Bofan%' returning id, nom, jsonb_array_length(catalogue) as nb"
+          curl -sS -X POST "https://api.supabase.com/v1/projects/$REF/database/query" -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d "$(jq -n --arg q "$SQL" '{query:$q}')"
