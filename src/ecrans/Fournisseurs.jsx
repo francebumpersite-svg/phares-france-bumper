@@ -74,6 +74,7 @@ export default function Fournisseurs() {
     return [...res].sort((a, b) => specialiste(a) - specialiste(b));
   }, [liste, q, cat, marque, ville, salon]);
 
+  const filtrage = Boolean(q.trim() || marque || cat || ville || salon);
   const ouverte = fiche && fiche.id ? liste.find((f) => f.id === fiche.id) || fiche : fiche;
 
   return (
@@ -101,15 +102,6 @@ export default function Fournisseurs() {
             ))}
           </select>
         </div>
-        {(marque || cat) && (
-          <div className="aide" style={{ margin: 0 }}>
-            {filtres.length} fournisseur{filtres.length > 1 ? 's' : ''}
-            {marque ? ` pour ${marque} (les « toutes marques » sont à la fin)` : ''}.{' '}
-            <button type="button" className="lien-btn" style={{ padding: 0, fontSize: 12 }} onClick={() => { setMarque(''); setCat(''); }}>
-              Tout effacer
-            </button>
-          </div>
-        )}
         {(villes.length > 1 || salons.length > 1) && (
           <div className="deux">
             <select value={ville} onChange={(e) => setVille(e.target.value)} aria-label="Ville">
@@ -124,6 +116,22 @@ export default function Fournisseurs() {
                 <option key={v}>{v}</option>
               ))}
             </select>
+          </div>
+        )}
+        {liste.length > 0 && (
+          <div className="aide" style={{ margin: 0 }}>
+            <strong>
+              {filtrage ? `${filtres.length} sur ${liste.length}` : liste.length} fournisseur{liste.length > 1 ? 's' : ''}
+            </strong>
+            {marque ? ` pour ${marque} (les « toutes marques » sont à la fin)` : ''}
+            {filtrage && (
+              <>
+                {' · '}
+                <button type="button" className="lien-btn" style={{ padding: 0, fontSize: 12 }} onClick={() => { setQ(''); setMarque(''); setCat(''); setVille(''); setSalon(''); }}>
+                  Tout effacer
+                </button>
+              </>
+            )}
           </div>
         )}
       </div>
