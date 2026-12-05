@@ -1,0 +1,19 @@
+# Mise à jour ponctuelle : WhatsApp de la fiche « Slchn pare choc Toyota adaptable ». Supprimé juste après.
+name: Maj fournisseur
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/maj-fournisseur.yml']
+permissions:
+  contents: read
+jobs:
+  maj:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Mettre le WhatsApp
+        env:
+          TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          REF: ${{ secrets.SUPABASE_PROJECT_REF }}
+        run: |
+          SQL="update public.fournisseurs set whatsapp = '+8615952940702', updated_at = now() where nom = 'Slchn pare choc Toyota adaptable' and whatsapp = '008651186388106' returning id, nom, whatsapp"
+          curl -sS -X POST "https://api.supabase.com/v1/projects/$REF/database/query" -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d "$(jq -n --arg q "$SQL" '{query:$q}')"
