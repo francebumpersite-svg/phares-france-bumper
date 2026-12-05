@@ -4,6 +4,7 @@ import { useMemo, useRef, useState } from 'react';
 import { srcPhoto, useDonnees } from '../lib/donnees.jsx';
 import { appelFonction } from '../lib/supabase.js';
 import { dateCourte, lireQr, normaliser, premierLien } from '../lib/outils.js';
+import { fichePdf, fichiersCatalogue, nomFichierCatalogue, texteFiche } from '../lib/partageFiche.js';
 import { Champ, Feuille, Icone, PhotoGrande, Vide, Vignette } from '../composants/ui.jsx';
 
 export const CATEGORIES = ['Pare-chocs', 'Phares & feux', 'Calandres', 'Rétroviseurs', 'Tôlerie', 'Body kits', 'Reconditionné', 'Pièces américaines', 'Mécanique & électronique', 'Peinture & garage', 'Divers'];
@@ -224,6 +225,7 @@ function VoirFournisseur({ f, onFermer, onModifier, onSupprimer }) {
   const [vue, setVue] = useState(0);
   const [grande, setGrande] = useState(null);
   const [copie, setCopie] = useState(false);
+  const [transfert, setTransfert] = useState(false);
   const photos = f.photos || [];
   const images = (f.catalogue || []).filter((x) => x.type !== 'pdf');
   const pdfs = (f.catalogue || []).filter((x) => x.type === 'pdf');
@@ -256,6 +258,10 @@ function VoirFournisseur({ f, onFermer, onModifier, onSupprimer }) {
         </div>
       }
     >
+      <button type="button" className="btn btn-noir btn-plein" style={{ marginBottom: 12 }} onClick={() => setTransfert(true)}>
+        📤 Transférer la fiche{(f.catalogue || []).length ? ' + catalogue' : ''}
+      </button>
+      {transfert && <TransfertFiche f={f} onFermer={() => setTransfert(false)} />}
       {photos.length > 0 && (
         <>
           <button type="button" className="galerie-grande" onClick={() => setGrande({ liste: photos, i: vue })} aria-label="Agrandir la photo du stand">
@@ -384,6 +390,118 @@ function VoirFournisseur({ f, onFermer, onModifier, onSupprimer }) {
       )}
       <div className="aide">Ajouté le {dateCourte(f.created_at)}</div>
       {grande && <PhotoGrande chemins={grande.liste} depart={grande.i} onFermer={() => setGrande(null)} />}
+    </Feuille>
+  );
+}
+
+const PUCE_LIGNE = { textAlign: 'left', height: 'auto', minHeight: 40, padding: '8px 12px', whiteSpace: 'normal', borderRadius: 12 };
+
+// Transférer : fiche en PDF + fichiers du catalogue, par le menu Partager (WhatsApp, WeChat, Mail…)
+// En 2 temps : « Préparer » télécharge les fichiers, puis « Envoyer » ouvre le partage
+// (l'iPhone refuse d'ouvrir le partage si on attend trop longtemps après l'appui).
+function TransfertFiche({ f, onFermer }) {
+  const cat = (f.catalogue || []).map((x, i) => ({ x, i, nom: nomFichierCatalogue(x, i) }));
+  const [choix, setChoix] = useState(() => new Set(['fiche', ...cat.map((c) => c.i)]));
+  const [etat, setEtat] = useState('');
+  const [prets, setPrets] = useState(null);
+  const [erreur, setErreur] = useState('');
+  const [liens, setLiens] = useState(null);
+
+  const basculer = (k) => {
+    setPrets(null);
+    setLiens(null);
+    setChoix((c) => {
+      const n = new Set(c);
+      if (n.has(k)) n.delete(k);
+      else n.add(k);
+      return n;
+    });
+  };
+  const choisis = cat.filter((c) => choix.has(c.i));
+  const mo = (o) => `${(o / 1048576).toLocaleString('fr-FR', { maximumFractionDigits: 1 })} Mo`;
+
+  async function preparer() {
+    setErreur('');
+    setLiens(null);
+    try {
+      const fichiers = [];
+      if (choix.has('fiche')) {
+        setEtat('Création de la fiche PDF…');
+        fichiers.push(await fichePdf(f, choisis.map((c) => c.nom)));
+      }
+      fichiers.push(...(await fichiersCatalogue(choisis, (k, n) => setEtat(`Téléchargement du catalogue ${k}/${n}…`))));
+      setPrets(fichiers);
+    } catch {
+      setErreur('Un fichier n’a pas pu être téléchargé. Vérifie la connexion et réessaie.');
+    }
+    setEtat('');
+  }
+
+  async function envoyer() {
+    const texte = texteFiche(f, choisis.map((c) => c.nom));
+    try {
+      if (prets.length && navigator.canShare?.({ files: prets })) {
+        await navigator.share({ files: prets, title: f.nom, text: texte });
+        return onFermer();
+      }
+    } catch (e) {
+      if (e?.name === 'AbortError') return;
+    }
+    // Pas de partage de fichiers possible (ordinateur…) : liens de téléchargement
+    setLiens(prets.map((x) => ({ nom: x.name, url: URL.createObjectURL(x) })));
+    try {
+      await navigator.clipboard.writeText(texte);
+    } catch {
+      /* rien */
+    }
+  }
+
+  const total = prets ? prets.reduce((t, x) => t + x.size, 0) : 0;
+  return (
+    <Feuille
+      titre="Transférer la fiche"
+      onFermer={onFermer}
+      pied={
+        prets ? (
+          <button type="button" className="btn btn-rouge btn-plein" onClick={envoyer}>
+            Envoyer ({prets.length} fichier{prets.length > 1 ? 's' : ''}, {mo(total)})
+          </button>
+        ) : (
+          <button type="button" className="btn btn-rouge btn-plein" disabled={!!etat || !choix.size} onClick={preparer}>
+            {etat || 'Préparer l’envoi'}
+          </button>
+        )
+      }
+    >
+      <div className="aide" style={{ marginTop: 0 }}>
+        Choisis ce que tu envoies, puis « Préparer l’envoi » et « Envoyer » : le menu Partager s’ouvre (WhatsApp, WeChat, Mail…). Les infos de la fiche sont aussi mises en texte dans le message.
+      </div>
+      <div className="lab">Fichiers</div>
+      <div className="puces" style={{ flexDirection: 'column', alignItems: 'stretch' }}>
+        <button type="button" className={choix.has('fiche') ? 'puce on' : 'puce'} aria-pressed={choix.has('fiche')} onClick={() => basculer('fiche')} style={PUCE_LIGNE}>
+          {choix.has('fiche') ? '✓ ' : ''}Fiche du fournisseur (PDF : contacts, adresse, marques, carte de visite, QR)
+        </button>
+        {cat.map((c) => (
+          <button key={c.x.chemin} type="button" className={choix.has(c.i) ? 'puce on' : 'puce'} aria-pressed={choix.has(c.i)} onClick={() => basculer(c.i)} style={PUCE_LIGNE}>
+            {choix.has(c.i) ? '✓ ' : ''}
+            {c.nom}
+          </button>
+        ))}
+      </div>
+      {!cat.length && <div className="aide">Pas de catalogue dans cette fiche.</div>}
+      {erreur && <div className="bandeau erreur">{erreur}</div>}
+      {liens && (
+        <div className="bloc">
+          <div className="aide" style={{ marginTop: 0 }}>
+            Ici l’envoi direct n’est pas possible : télécharge les fichiers ci-dessous (le texte de la fiche est copié, colle-le dans ton message).
+          </div>
+          {liens.map((l) => (
+            <a key={l.url} className="lien-pdf" href={l.url} download={l.nom}>
+              ⬇️ {l.nom}
+            </a>
+          ))}
+        </div>
+      )}
     </Feuille>
   );
 }
