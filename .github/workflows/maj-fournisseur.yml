@@ -1,0 +1,19 @@
+# Lecture ponctuelle : recherche de la fiche Fuheng. Supprimé juste après.
+name: Maj fournisseur
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/maj-fournisseur.yml']
+permissions:
+  contents: read
+jobs:
+  maj:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Chercher
+        env:
+          TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          REF: ${{ secrets.SUPABASE_PROJECT_REF }}
+        run: |
+          SQL="select nom, nom_chinois, contact_nom, whatsapp, wechat, telephone, email, site_web, adresse, ville, jsonb_array_length(catalogue) nb from public.fournisseurs where concat_ws(' ',nom,nom_chinois,contact_nom,email,site_web,produits,whatsapp,wechat,telephone) ~* '(fuheng|福亨|sliya|13606124532|czfuheng)' order by nom"
+          curl -sS -X POST "https://api.supabase.com/v1/projects/$REF/database/query?read_only=true" -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d "$(jq -n --arg q "$SQL" '{query:$q}')"
