@@ -6,7 +6,11 @@ import { appelFonction } from '../lib/supabase.js';
 import { dateCourte, lireQr, normaliser, premierLien } from '../lib/outils.js';
 import { Champ, Feuille, Icone, PhotoGrande, Vide, Vignette } from '../composants/ui.jsx';
 
-export const CATEGORIES = ['Pare-choc adaptable', 'Phare adaptable', 'Phares cassés', 'Pièces carrosserie', 'Pneus', 'Matériel garage', 'Robot', 'Accessoires'];
+export const CATEGORIES = ['Pare-chocs', 'Phares & feux', 'Calandres', 'Rétroviseurs', 'Tôlerie', 'Body kits', 'Reconditionné', 'Pièces américaines', 'Mécanique & électronique', 'Peinture & garage', 'Divers'];
+export const TOUTES_MARQUES = 'Toutes marques';
+// « BMW, Mercedes » → ['BMW', 'Mercedes'] (sans doublons ni cases vides)
+const listeMarques = (t) => [...new Set(String(t || '').split(/[,;/\n]+/).map((m) => m.trim()).filter(Boolean))];
+const trierFr = (a, b) => a.localeCompare(b, 'fr', { sensitivity: 'base' });
 const SALON_DEFAUT = 'Automechanika Shanghai 2026';
 const CLE_SALON = 'dernier-salon';
 
@@ -37,25 +41,38 @@ export default function Fournisseurs() {
   const d = useDonnees();
   const [q, setQ] = useState('');
   const [cat, setCat] = useState('');
+  const [marque, setMarque] = useState('');
   const [ville, setVille] = useState('');
   const [salon, setSalon] = useState('');
   const [fiche, setFiche] = useState(null);
 
   const liste = d.fournisseurs || [];
   const toutesCats = useMemo(() => [...new Set([...CATEGORIES, ...liste.flatMap((f) => f.categories || [])])], [liste]);
+  // Marques triées par nombre de fournisseurs (les plus fréquentes en haut), « Toutes marques » à part
+  const marques = useMemo(() => {
+    const n = {};
+    for (const f of liste) for (const m of f.marques || []) if (m !== TOUTES_MARQUES) n[m] = (n[m] || 0) + 1;
+    return Object.keys(n).sort((a, b) => trierFr(a, b)).map((m) => ({ m, n: n[m] }));
+  }, [liste]);
   const villes = useMemo(() => [...new Set(liste.map((f) => f.ville).filter(Boolean))].sort(), [liste]);
   const salons = useMemo(() => [...new Set(liste.map((f) => f.salon).filter(Boolean))].sort(), [liste]);
 
   const filtres = useMemo(() => {
     const n = normaliser(q);
-    return liste.filter((f) => {
+    const res = liste.filter((f) => {
       if (cat && !(f.categories || []).includes(cat)) return false;
+      // Une marque choisie : ses spécialistes + ceux qui font toutes marques
+      if (marque && !(f.marques || []).some((m) => m === marque || m === TOUTES_MARQUES)) return false;
       if (ville && f.ville !== ville) return false;
       if (salon && f.salon !== salon) return false;
-      if (n && !normaliser([f.nom, f.contact_nom, f.ville, f.adresse, f.salon, f.wechat, f.whatsapp, f.nom_chinois, f.telephone, f.email, f.produits, ...(f.categories || [])].join(' ')).includes(n)) return false;
+      if (n && !normaliser([f.nom, f.contact_nom, f.ville, f.adresse, f.salon, f.wechat, f.whatsapp, f.nom_chinois, f.telephone, f.email, f.produits, ...(f.marques || []), ...(f.categories || [])].join(' ')).includes(n)) return false;
       return true;
     });
-  }, [liste, q, cat, ville, salon]);
+    // Avec une marque choisie, les spécialistes de la marque passent avant les « toutes marques »
+    if (!marque) return res;
+    const specialiste = (f) => ((f.marques || []).includes(marque) ? 0 : 1);
+    return [...res].sort((a, b) => specialiste(a) - specialiste(b));
+  }, [liste, q, cat, marque, ville, salon]);
 
   const ouverte = fiche && fiche.id ? liste.find((f) => f.id === fiche.id) || fiche : fiche;
 
@@ -66,16 +83,33 @@ export default function Fournisseurs() {
           <Icone.loupe />
           <input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Nom, contact, ville, WeChat…" aria-label="Rechercher un fournisseur" />
         </label>
-        <div className="puces" role="group" aria-label="Catégories">
-          <button type="button" className={!cat ? 'puce on' : 'puce'} onClick={() => setCat('')}>
-            Toutes
-          </button>
-          {toutesCats.map((c) => (
-            <button key={c} type="button" className={cat === c ? 'puce on' : 'puce'} onClick={() => setCat(cat === c ? '' : c)}>
-              {c}
-            </button>
-          ))}
+        <div className="deux">
+          <select value={marque} onChange={(e) => setMarque(e.target.value)} aria-label="Marque">
+            <option value="">Toutes les marques</option>
+            {marques.map(({ m, n }) => (
+              <option key={m} value={m}>
+                {m} ({n})
+              </option>
+            ))}
+          </select>
+          <select value={cat} onChange={(e) => setCat(e.target.value)} aria-label="Catégorie">
+            <option value="">Toutes les catégories</option>
+            {toutesCats.map((c) => (
+              <option key={c} value={c}>
+                {c} ({liste.filter((f) => (f.categories || []).includes(c)).length})
+              </option>
+            ))}
+          </select>
         </div>
+        {(marque || cat) && (
+          <div className="aide" style={{ margin: 0 }}>
+            {filtres.length} fournisseur{filtres.length > 1 ? 's' : ''}
+            {marque ? ` pour ${marque} (les « toutes marques » sont à la fin)` : ''}.{' '}
+            <button type="button" className="lien-btn" style={{ padding: 0, fontSize: 12 }} onClick={() => { setMarque(''); setCat(''); }}>
+              Tout effacer
+            </button>
+          </div>
+        )}
         {(villes.length > 1 || salons.length > 1) && (
           <div className="deux">
             <select value={ville} onChange={(e) => setVille(e.target.value)} aria-label="Ville">
@@ -278,6 +312,7 @@ function VoirFournisseur({ f, onFermer, onModifier, onSupprimer }) {
         </div>
         {f.nom_chinois && <Info l="Nom en chinois" v={f.nom_chinois} />}
         {f.produits && <Info l="Ce qu'ils vendent" v={f.produits} />}
+        {(f.marques || []).length > 0 && <Info l="Marques" v={f.marques.join(', ')} />}
         {(f.telephone || f.email) && (
           <div className="deux">
             <Info l="Téléphone" v={f.telephone ? <a href={`tel:${f.telephone.split('/')[0].replace(/[^\d+]/g, '')}`}>{f.telephone}</a> : null} />
@@ -449,6 +484,7 @@ function ModifierFournisseur({ f, toutesCats, salons, onFermer, onSupprime, peut
     lat: null,
     lng: null,
     categories: [],
+    marques: [],
     note: null,
     photos: [],
     catalogue: [],
@@ -471,6 +507,7 @@ function ModifierFournisseur({ f, toutesCats, salons, onFermer, onSupprime, peut
   const [ops, setOps] = useState([]);
   const [erreur, setErreur] = useState('');
   const [autreCat, setAutreCat] = useState('');
+  const [marquesTexte, setMarquesTexte] = useState(() => (f.marques || []).join(', '));
   const [gps, setGps] = useState('');
   const [qrMsg, setQrMsg] = useState('');
   const maj = (k) => (e) => setX((y) => ({ ...y, [k]: e.target.value }));
@@ -498,7 +535,8 @@ function ModifierFournisseur({ f, toutesCats, salons, onFermer, onSupprime, peut
       nom: x.nom.trim(),
       salon: x.salon.trim() || null,
       catalogue_lien: (x.catalogue_lien || '').trim() || null,
-      note: x.note || null
+      note: x.note || null,
+      marques: listeMarques(marquesTexte)
     };
     garderSalon(ligne.salon);
     await d.enregistrerFournisseur(ligne, ops);
@@ -618,6 +656,9 @@ function ModifierFournisseur({ f, toutesCats, salons, onFermer, onSupprime, peut
       <Champ label="Ce qu'ils vendent">
         <input value={x.produits || ''} onChange={maj('produits')} placeholder="Ex. phares adaptables, feux arrière" />
       </Champ>
+      <Champ label="Marques (séparées par des virgules)">
+        <input value={marquesTexte} onChange={(e) => setMarquesTexte(e.target.value)} placeholder="Ex. BMW, Mercedes — ou « Toutes marques »" />
+      </Champ>
       <Champ label="Salon où tu l'as rencontré">
         <input value={x.salon || ''} onChange={maj('salon')} list="liste-salons" />
         <datalist id="liste-salons">
@@ -637,7 +678,7 @@ function ModifierFournisseur({ f, toutesCats, salons, onFermer, onSupprime, peut
       </div>
       <Champ label="Autre catégorie">
       <div className="avec-bouton">
-        <input value={autreCat} onChange={(e) => setAutreCat(e.target.value)} placeholder="Ex. Rétroviseurs" />
+        <input value={autreCat} onChange={(e) => setAutreCat(e.target.value)} placeholder="Ex. Pneus" />
         <button
           type="button"
           className="petit-bouton neutre"
