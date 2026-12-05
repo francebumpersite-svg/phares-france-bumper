@@ -1,0 +1,20 @@
+# Fusion ponctuelle de 2 doublons dans l'onglet Fournisseurs (validée par le patron) :
+# les infos du doublon complètent la fiche gardée (cases vides seulement), puis le doublon est supprimé.
+name: Fusion doublons
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/fusion-doublons.yml']
+permissions:
+  contents: read
+jobs:
+  fusion:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fusionner puis supprimer
+        env:
+          TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          REF: ${{ secrets.SUPABASE_PROJECT_REF }}
+        run: |
+          curl -sS -X POST "https://api.supabase.com/v1/projects/$REF/database/query" -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d "$(jq -n --rawfile q tmp-maj/fusion.sql '{query:$q}')" | jq -c '.'
