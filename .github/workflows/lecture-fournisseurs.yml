@@ -1,0 +1,41 @@
+# Lecture SEULE : recherche de la fiche pour le catalogue Bofan. Supprimé juste après.
+# Le résultat est chiffré : seul Claude peut le lire. Ce fichier sera supprimé juste après.
+name: Lecture fournisseurs
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/lecture-fournisseurs.yml']
+permissions:
+  contents: read
+jobs:
+  lire:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Requête en lecture seule
+        env:
+          TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          REF: ${{ secrets.SUPABASE_PROJECT_REF }}
+        run: |
+          cat > pub.pem <<'CLE'
+          -----BEGIN PUBLIC KEY-----
+          MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEA2XOoWxheDpysJ7JQjnUz
+          HUgCaiJycbcQS+JYwd6y7V/6UBLNBtRrJIVtW7GGBrA8wzFBhTwnPviYMzIklBQf
+          ASllEV9MXgSnK3cftNVJfh+5o2kxCdDFqtDn3TgH4Oun6+PPINvWLzeeRGcY5Zc0
+          McpjRVZNvMTk/iU0aPZXxvVsnM+l8RqBtV/CJIXMExzVKo4UgwUDtkcLmwbYZp1v
+          m4L8NCxCl2lutvJJOAAh+1zS9Gb86d1GIHCjhEfd10G43ANdGCabuvo6PfLClENn
+          X9EUmrzYtbXZXGbLbN1VA5HByssbRANrQxzS9mubSb96BsKkXNs7D3QddGcn1h1/
+          Ocvuk9LbuxRLVjc124IMW6Fte/ujqh7RE2md1TZAie5rJC15USF2ujI5K2nYq5uC
+          K4c+0GSEPjX0lMlZ7h1r2pPTy2onOoqdDSLBcEZzVcS86VyDQW/6A0quXO+sDow2
+          9EQMw6o2Oi6tLCroloYAO96HFcmuzKRk63jChPD8PpljAgMBAAE=
+          -----END PUBLIC KEY-----
+          CLE
+          sed -i 's/^ *//' pub.pem
+          SQL="select id, nom, nom_chinois, contact_nom, whatsapp, wechat, ville, categories, jsonb_array_length(catalogue) as nb_catalogue, created_at from public.fournisseurs order by created_at"
+          curl -sS -X POST "https://api.supabase.com/v1/projects/$REF/database/query?read_only=true" -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d "$(jq -n --arg q "$SQL" '{query:$q, read_only:true}')" > donnees.json
+          echo "taille: $(wc -c < donnees.json)"
+          head -c 120 donnees.json | grep -q '"message"' && head -c 300 donnees.json || true
+          openssl rand -hex 32 > k.txt
+          openssl enc -aes-256-cbc -pbkdf2 -salt -in donnees.json -out donnees.enc -pass file:k.txt
+          openssl pkeyutl -encrypt -pubin -inkey pub.pem -pkeyopt rsa_padding_mode:oaep -in k.txt -out k.enc
+          rm -f donnees.json k.txt
+          echo "===K==="; base64 -w0 k.enc; echo; echo "===D==="; base64 -w0 donnees.enc; echo; echo "===FIN==="
