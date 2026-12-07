@@ -402,6 +402,8 @@ function analyser(texte) {
   return res;
 }
 
+const LIGNE_PETITE = { fontSize: 13, color: 'var(--texte-2)', marginTop: 3 };
+
 const dateListe = (l) =>
   new Date(l.cree_le).toLocaleString('fr-FR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }).replace(' ', ' à ');
 
@@ -487,11 +489,11 @@ function ListesEnvoyees({ listes, d, voitPrix, onFermer, onChange, onOuvrir, onS
                   <div className="titre">
                     {i + 1}. {[x.marque, x.modele].filter(Boolean).join(' ')}
                   </div>
-                  <div className="mvc">{[x.annees, libelleCote(x.cote), x.type_eclairage].filter(Boolean).join(' · ')}</div>
-                  <div className="mvc">
-                    {x.ref_oe ? `Réf. ${x.ref_oe} · ` : ''}
-                    <strong>Quantité : {x.qte}</strong>
-                    {!p ? ' · supprimé de la base' : p.en_commande ? ' · encore dans Commande phare' : ''}
+                  <div style={LIGNE_PETITE}>{[x.annees, libelleCote(x.cote), x.type_eclairage].filter(Boolean).join(' · ')}</div>
+                  {x.ref_oe && <div className="ref">Réf. {x.ref_oe}</div>}
+                  <div className="pastilles">
+                    <span className="pastille" style={{ background: 'var(--noir)', color: '#fff', fontSize: 14 }}>Qté {x.qte}</span>
+                    {!p ? <span className="pastille">Supprimé de la base</span> : p.en_commande ? <span className="pastille">Dans Commande phare</span> : <span className="pastille">Plus dans Commande phare</span>}
                   </div>
                 </div>
               </button>
@@ -518,11 +520,11 @@ function ListesEnvoyees({ listes, d, voitPrix, onFermer, onChange, onOuvrir, onS
           <button type="button" className="carte" key={x.id} onClick={() => setOuverte(x.id)} style={{ textAlign: 'left', width: '100%' }}>
             <div className="corps">
               <div className="titre">{x.nom || `Liste du ${dateListe(x)}`}</div>
-              <div className="mvc">
+              <div style={LIGNE_PETITE}>
                 {x.type === 'pdf' ? 'PDF' : 'Liste'} · {dateListe(x)}
                 {nomEquipe[x.par] ? ` · ${nomEquipe[x.par]}` : ''}
               </div>
-              <div className="mvc">
+              <div style={LIGNE_PETITE}>
                 {nbPhares(x)} phare{nbPhares(x) > 1 ? 's' : ''} ({(x.phares || []).length} modèle{(x.phares || []).length > 1 ? 's' : ''})
                 {voitPrix ? ` · ${prixTexte(total(x))}` : ''}
               </div>
