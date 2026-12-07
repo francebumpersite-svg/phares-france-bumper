@@ -83,9 +83,26 @@ export default function Base({ mode }) {
       ref_oe: p.ref_oe || '',
       photo: p.photos?.[0] || p.photos_fiche?.[0] || null
     }));
-    const { data, error } = await supabase.from('listes_commande').insert({ type, avec_ref: ref, phares: copie }).select().single();
-    if (error) window.alert(`La liste est partie, mais elle n'a pas pu être enregistrée dans l'historique : ${error.message}`);
-    else setListes((l) => [data, ...(l || [])]);
+    // Enregistrée AVANT d'ouvrir WhatsApp : une fois l'appli en arrière-plan, l'iPhone coupe le réseau (« Load failed »).
+    // 3 essais si la connexion flanche.
+    let derniere = null;
+    for (const attente of [0, 1500, 4000]) {
+      if (attente) await new Promise((ok) => setTimeout(ok, attente));
+      const { data, error } = await supabase.from('listes_commande').insert({ type, avec_ref: ref, phares: copie }).select().single();
+      if (!error) {
+        setListes((l) => [data, ...(l || [])]);
+        return data.id;
+      }
+      derniere = error;
+    }
+    window.alert(`La liste n'a pas pu être enregistrée dans l'historique (connexion ?) : ${derniere?.message || derniere}`);
+    return null;
+  }
+  // Liste préparée mais pas envoyée (fermée ou partage annulé) : on la retire de l'historique
+  async function annulerListe(id) {
+    if (!id) return;
+    setListes((l) => (l || []).filter((x) => x.id !== id));
+    await supabase.from('listes_commande').delete().eq('id', id);
   }
   // Prix dans le PDF : seulement pour le patron, désactivé par défaut (la commande fournisseur part sans prix)
   const [avecPrix, setAvecPrix] = useState(false);
@@ -197,7 +214,7 @@ export default function Base({ mode }) {
                   const envoi = aEnvoyer;
                   const tot = voitPrix && prixTotal ? totalPrix(envoi, d.prive) : null;
                   const pret = await partagerListe(envoi, setPartage, avecRef, tot);
-                  if (pret) setPret({ ...pret, envoi, type: 'liste', ref: avecRef });
+                  if (pret) setPret({ ...pret, envoi, type: 'liste', ref: avecRef, idListe: await enregistrerListe(envoi, 'liste', avecRef) });
                 }}
                 disabled={!!partage}
               >
@@ -210,7 +227,7 @@ export default function Base({ mode }) {
                   const envoi = aEnvoyer;
                   const tot = voitPrix && prixTotal ? totalPrix(envoi, d.prive) : null;
                   const pret = await listePdf(envoi, setPartage, avecRef, voitPrix && avecPrix ? d.prive : null, tot);
-                  if (pret) setPret({ ...pret, envoi, type: 'pdf', ref: avecRef });
+                  if (pret) setPret({ ...pret, envoi, type: 'pdf', ref: avecRef, idListe: await enregistrerListe(envoi, 'pdf', avecRef) });
                 }}
                 disabled={!!partage}
               >
@@ -363,7 +380,10 @@ export default function Base({ mode }) {
       {pret && (
         <Feuille
           titre={pret.pdf ? 'PDF prêt' : 'Liste prête'}
-          onFermer={() => setPret(null)}
+          onFermer={() => {
+            if (!pret.envoye) annulerListe(pret.idListe);
+            setPret(null);
+          }}
           pied={
             <button
               type="button"
@@ -371,7 +391,7 @@ export default function Base({ mode }) {
               onClick={async () => {
                 const p = pret;
                 if (await envoyerPret(p)) {
-                  enregistrerListe(p.envoi, p.type, p.ref);
+                  if (!p.idListe) enregistrerListe(p.envoi, p.type, p.ref);
                   setPret(null);
                 }
               }}
