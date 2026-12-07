@@ -57,6 +57,22 @@ export default function Base({ mode }) {
   const [avecRef, setAvecRef] = useState(true);
   // Prix dans le PDF : seulement pour le patron, désactivé par défaut (la commande fournisseur part sans prix)
   const [avecPrix, setAvecPrix] = useState(false);
+  // Total de la liste en ¥ et en € (patron) — le choix reste mémorisé sur l'appareil
+  const [prixTotal, setPrixTotalBrut] = useState(() => {
+    try {
+      return localStorage.getItem('commande-prix-total') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const setPrixTotal = (v) => {
+    setPrixTotalBrut(v);
+    try {
+      localStorage.setItem('commande-prix-total', v ? '1' : '0');
+    } catch {
+      /* rien */
+    }
+  };
   const voitPrix = d.profil?.role === 'admin';
 
   const basculer = (id) =>
@@ -110,6 +126,16 @@ export default function Base({ mode }) {
               <Interrupteur actif={avecPrix} label="Mettre les prix d'achat dans le PDF" onChange={setAvecPrix} />
             </div>
           )}
+          {phares.length > 0 && voitPrix && (
+            <div className="ligne-r" style={{ marginBottom: 8 }}>
+              <span>
+                Prix total en ¥ et en €
+                <small>{prixTotal ? 'Total affiché ci-dessous (quantités comprises)' : 'Total caché'}</small>
+              </span>
+              <Interrupteur actif={prixTotal} label="Afficher le prix total en yuans et en euros" onChange={setPrixTotal} />
+            </div>
+          )}
+          {phares.length > 0 && voitPrix && prixTotal && <BlocTotal t={totalPrix(aEnvoyer, d.prive)} selection={selection.size > 0} />}
           {phares.length > 0 && voitMarge && (
             <div className="bloc" style={{ marginBottom: 10 }}>
               <div className="lab">Marge marché (visible seulement par toi)</div>
@@ -404,6 +430,47 @@ function Quantite({ phare, modifiable }) {
   );
 }
 
+// Total d'une liste (quantités comprises). Un phare à plusieurs prix ou sans prix reste hors total ;
+// on compte aussi ceux à qui il manque le prix en € ou en ¥ (leur total dans cette monnaie est alors incomplet).
+export function totalPrix(phares, prix) {
+  const t = { eur: 0, yuan: 0, nb: 0, sansPrix: 0, variantes: 0, sansEur: 0, sansYuan: 0 };
+  for (const p of phares) {
+    const q = qte(p);
+    const pv = prix?.[p.id];
+    if (pv?.prix_achat != null || pv?.prix_achat_rmb != null) {
+      t.nb += q;
+      if (pv.prix_achat != null) t.eur += Number(pv.prix_achat) * q;
+      else t.sansEur += 1;
+      if (pv.prix_achat_rmb != null) t.yuan += Number(pv.prix_achat_rmb) * q;
+      else t.sansYuan += 1;
+    } else if (pv?.prix_achat_variantes) t.variantes += 1;
+    else t.sansPrix += 1;
+  }
+  return t;
+}
+
+const pluriel = (n, mot) => `${n} modèle${n > 1 ? 's' : ''} ${mot}`;
+
+function BlocTotal({ t, selection }) {
+  const nb = (n, dec) => new Intl.NumberFormat('fr-FR', { minimumFractionDigits: dec, maximumFractionDigits: dec }).format(n);
+  const hors = [
+    t.variantes ? pluriel(t.variantes, 'à plusieurs prix') : null,
+    t.sansPrix ? pluriel(t.sansPrix, 'sans prix') : null,
+    t.sansYuan ? pluriel(t.sansYuan, 'sans prix en ¥') : null,
+    t.sansEur ? pluriel(t.sansEur, 'sans prix en €') : null
+  ].filter(Boolean);
+  return (
+    <div className="bloc" style={{ marginBottom: 10 }}>
+      <div className="lab">{selection ? 'Total de la sélection' : 'Total de la liste'} · {t.nb} phare{t.nb > 1 ? 's' : ''}</div>
+      <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', fontSize: 22, fontWeight: 800 }}>
+        <span>{nb(t.yuan, Number.isInteger(t.yuan) ? 0 : 2)} ¥</span>
+        <span>{nb(t.eur, 2)} €</span>
+      </div>
+      <div className="aide" style={{ margin: '4px 0 0' }}>{hors.length ? `Pas compté : ${hors.join(', ')}.` : 'Tous les phares ont un prix.'}</div>
+    </div>
+  );
+}
+
 // Liste pour le fournisseur : toutes les photos + texte (modèle, côté, réf., quantité). Ni prix, ni liens Google.
 export function texteListe(phares, avecRef = true) {
   const lignes = [`France Bumper — commande phares — ${new Date().toLocaleDateString('fr-FR')}`, ''];
@@ -526,20 +593,7 @@ async function listePdf(phares, setEtat, avecRef = true, prix = null) {
     doc.text(`${total} phare${total > 1 ? 's' : ''} à commander (${phares.length} modèle${phares.length > 1 ? 's' : ''})`, marge, 27);
     let y = 32;
     if (prix) {
-      // Total de la commande (quantités comprises) ; les phares sans prix ou à plusieurs prix sont comptés à part
-      let totEur = 0;
-      let totYuan = 0;
-      let sansPrix = 0;
-      let variantes = 0;
-      for (const p of phares) {
-        const q = qte(p);
-        const pv = prix[p.id];
-        if (pv?.prix_achat != null || pv?.prix_achat_rmb != null) {
-          totEur += (Number(pv.prix_achat) || 0) * q;
-          totYuan += (Number(pv.prix_achat_rmb) || 0) * q;
-        } else if (pv?.prix_achat_variantes) variantes += 1;
-        else sansPrix += 1;
-      }
+      const { eur: totEur, yuan: totYuan, sansPrix, variantes } = totalPrix(phares, prix);
       doc.setFont('helvetica', 'bold');
       doc.setTextColor(201, 42, 42);
       doc.text(`Total : ${eurPdf(totEur)}  ·  ${yuanPdf(totYuan)}`, marge, 33);
