@@ -1,7 +1,8 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { srcPhoto, useDonnees } from '../lib/donnees.jsx';
+import { supabase } from '../lib/supabase.js';
 import { libelleCote, margeMarche, niveauMarge, nombre, qte } from '../lib/outils.js';
-import { BarreFiltres, Champ, Feuille, Interrupteur, Segments, Vide, useFiltres } from '../composants/ui.jsx';
+import { BarreFiltres, Champ, Feuille, Interrupteur, Segments, Vide, Vignette, useFiltres } from '../composants/ui.jsx';
 import FichePhare, { CartePhare } from './FichePhare.jsx';
 
 // Range les phares par marque, modèle, années et éclairage, puis le gauche juste avant le droit du même modèle.
@@ -55,6 +56,36 @@ export default function Base({ mode }) {
   const [limite, setLimite] = useState(80);
   const [partage, setPartage] = useState('');
   const [avecRef, setAvecRef] = useState(true);
+  // Listes envoyées (WhatsApp, WeChat, PDF) : gardées pour retrouver les phares choisis
+  const [historique, setHistorique] = useState(false);
+  const [listes, setListes] = useState(null);
+  const peutEnvoyer = ['admin', 'chine'].includes(d.profil?.role);
+  const voitListes = ['admin', 'chine', 'lecteur'].includes(d.profil?.role);
+  async function chargerListes() {
+    const { data } = await supabase.from('listes_commande').select('*').order('cree_le', { ascending: false }).limit(200);
+    if (data) setListes(data);
+  }
+  useEffect(() => {
+    if (mode === 'commande' && voitListes) chargerListes();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mode, voitListes]);
+  async function enregistrerListe(envoi, type, ref) {
+    if (!peutEnvoyer || !envoi.length) return;
+    const copie = envoi.map((p) => ({
+      id: p.id,
+      qte: qte(p),
+      marque: p.marque || '',
+      modele: p.modele || '',
+      annees: p.annees || '',
+      cote: p.cote || '',
+      type_eclairage: p.type_eclairage || '',
+      ref_oe: p.ref_oe || '',
+      photo: p.photos?.[0] || p.photos_fiche?.[0] || null
+    }));
+    const { data, error } = await supabase.from('listes_commande').insert({ type, avec_ref: ref, phares: copie }).select().single();
+    if (error) window.alert(`La liste est partie, mais elle n'a pas pu être enregistrée dans l'historique : ${error.message}`);
+    else setListes((l) => [data, ...(l || [])]);
+  }
   // Prix dans le PDF : seulement pour le patron, désactivé par défaut (la commande fournisseur part sans prix)
   const [avecPrix, setAvecPrix] = useState(false);
   // Total de la liste en ¥ et en € (patron) — le choix reste mémorisé sur l'appareil
@@ -117,6 +148,11 @@ export default function Base({ mode }) {
               <Interrupteur actif={avecRef} label="Mettre les références dans la liste envoyée" onChange={setAvecRef} />
             </div>
           )}
+          {voitListes && (
+            <button type="button" className="btn btn-plein" style={{ marginBottom: 10 }} onClick={() => setHistorique(true)}>
+              🗂️ Listes envoyées{listes ? ` (${listes.length})` : ''}
+            </button>
+          )}
           {phares.length > 0 && voitPrix && (
             <div className="ligne-r" style={{ marginBottom: 8 }}>
               <span>
@@ -153,10 +189,26 @@ export default function Base({ mode }) {
           )}
           {phares.length > 0 && (
             <div className="deux" style={{ marginBottom: 10 }}>
-              <button type="button" className="btn" onClick={() => partagerListe(aEnvoyer, setPartage, avecRef)} disabled={!!partage}>
+              <button
+                type="button"
+                className="btn"
+                onClick={async () => {
+                  const envoi = aEnvoyer;
+                  if (await partagerListe(envoi, setPartage, avecRef)) enregistrerListe(envoi, 'liste', avecRef);
+                }}
+                disabled={!!partage}
+              >
                 {partage || (selection.size ? `Envoyer la sélection (${aEnvoyer.length})` : 'Envoyer toute la liste')}
               </button>
-              <button type="button" className="btn btn-noir" onClick={() => listePdf(aEnvoyer, setPartage, avecRef, voitPrix && avecPrix ? d.prive : null)} disabled={!!partage}>
+              <button
+                type="button"
+                className="btn btn-noir"
+                onClick={async () => {
+                  const envoi = aEnvoyer;
+                  if (await listePdf(envoi, setPartage, avecRef, voitPrix && avecPrix ? d.prive : null)) enregistrerListe(envoi, 'pdf', avecRef);
+                }}
+                disabled={!!partage}
+              >
                 {selection.size ? `PDF de la sélection (${aEnvoyer.length})` : 'Toute la liste en PDF'}
               </button>
             </div>
@@ -303,6 +355,20 @@ export default function Base({ mode }) {
           </div>
         </div>
       )}
+      {historique && (
+        <ListesEnvoyees
+          listes={listes || []}
+          d={d}
+          voitPrix={voitPrix}
+          onFermer={() => setHistorique(false)}
+          onChange={setListes}
+          onOuvrir={(p) => setFiche({ phare: p })}
+          onSelectionner={(ids) => {
+            setSelection(new Set(ids));
+            setHistorique(false);
+          }}
+        />
+      )}
       {fiche && <FichePhare phare={fiche.phare} initial={fiche.initial} onFermer={() => setFiche(null)} />}
       {coller && <CollerListe onFermer={() => setColler(false)} nonCompatible={mode === 'non_compatibles'} base2={mode === 'base2'} />}
     </>
@@ -334,6 +400,138 @@ function analyser(texte) {
     res.push(o);
   }
   return res;
+}
+
+const dateListe = (l) =>
+  new Date(l.cree_le).toLocaleString('fr-FR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }).replace(' ', ' à ');
+
+function ListesEnvoyees({ listes, d, voitPrix, onFermer, onChange, onOuvrir, onSelectionner }) {
+  const [ouverte, setOuverte] = useState(null);
+  const role = d.profil?.role;
+  const parId = useMemo(() => Object.fromEntries(d.phares.map((p) => [p.id, p])), [d.phares]);
+  const nomEquipe = useMemo(() => Object.fromEntries((d.equipe || []).map((e) => [e.id, e.nom])), [d.equipe]);
+  const nbPhares = (l) => (l.phares || []).reduce((n, x) => n + (Number(x.qte) || 0), 0);
+  const total = (l) => totalPrix((l.phares || []).map((x) => ({ id: x.id, quantite: x.qte })), d.prive);
+  const nb = (n, dec) => new Intl.NumberFormat('fr-FR', { minimumFractionDigits: dec, maximumFractionDigits: dec }).format(n);
+  const prixTexte = (t) => `${nb(t.yuan, Number.isInteger(t.yuan) ? 0 : 2)} ¥ · ${nb(t.eur, 2)} €`;
+
+  const l = ouverte ? listes.find((x) => x.id === ouverte) : null;
+  if (l) {
+    const items = l.phares || [];
+    const presents = items.filter((x) => parId[x.id]);
+    const enCommande = presents.filter((x) => parId[x.id].en_commande);
+    const aRemettre = presents.filter((x) => !parId[x.id].en_commande);
+    const peutModifier = role === 'admin' || l.par === d.profil?.id;
+
+    async function renommer(nom) {
+      const v = nom.trim() || null;
+      if (v === (l.nom || null)) return;
+      const { error } = await supabase.from('listes_commande').update({ nom: v }).eq('id', l.id);
+      if (!error) onChange(listes.map((x) => (x.id === l.id ? { ...x, nom: v } : x)));
+    }
+    async function remettre() {
+      if (!window.confirm(`Remettre ${aRemettre.length} phare${aRemettre.length > 1 ? 's' : ''} dans Commande phare, avec les quantités de cette liste ?`)) return;
+      const parQte = {};
+      for (const x of aRemettre) (parQte[x.qte] ||= []).push(x.id);
+      for (const [q, ids] of Object.entries(parQte)) await d.majPhares(ids, { en_commande: true, quantite: Number(q) });
+      onSelectionner(items.map((x) => x.id));
+    }
+    async function supprimer() {
+      if (!window.confirm('Supprimer cette liste de l’historique ? Les phares ne sont pas touchés.')) return;
+      const { error } = await supabase.from('listes_commande').delete().eq('id', l.id);
+      if (error) return window.alert(`Suppression impossible : ${error.message}`);
+      onChange(listes.filter((x) => x.id !== l.id));
+      setOuverte(null);
+    }
+
+    return (
+      <Feuille
+        titre={l.nom || `Liste du ${dateListe(l)}`}
+        onFermer={() => setOuverte(null)}
+        pied={
+          <>
+            {enCommande.length > 0 && (
+              <button type="button" className="btn btn-rouge btn-plein" onClick={() => onSelectionner(enCommande.map((x) => x.id))}>
+                Sélectionner ces phares dans Commande phare ({enCommande.length})
+              </button>
+            )}
+            {aRemettre.length > 0 && ['admin', 'chine'].includes(role) && (
+              <button type="button" className="btn btn-plein" onClick={remettre}>
+                Remettre dans Commande phare ({aRemettre.length})
+              </button>
+            )}
+          </>
+        }
+      >
+        <div className="details">
+          {l.type === 'pdf' ? 'PDF' : 'Liste'} envoyée le {dateListe(l)}
+          {nomEquipe[l.par] ? ` par ${nomEquipe[l.par]}` : ''} · {nbPhares(l)} phare{nbPhares(l) > 1 ? 's' : ''} ({items.length} modèle{items.length > 1 ? 's' : ''})
+          {l.avec_ref ? '' : ' · sans références'}
+        </div>
+        {voitPrix && <div className="aide" style={{ fontWeight: 700 }}>Total aux prix actuels : {prixTexte(total(l))}</div>}
+        {peutModifier && (
+          <Champ label="Nom de la liste (fournisseur, commande…)">
+            <input defaultValue={l.nom || ''} placeholder={`Liste du ${dateListe(l)}`} onBlur={(e) => renommer(e.target.value)} />
+          </Champ>
+        )}
+        {items.length !== presents.length && (
+          <div className="aide">{items.length - presents.length} phare{items.length - presents.length > 1 ? 's ne sont' : ' n’est'} plus dans la base (supprimé{items.length - presents.length > 1 ? 's' : ''}).</div>
+        )}
+        <div className="liste">
+          {items.map((x, i) => {
+            const p = parId[x.id];
+            return (
+              <button type="button" className="carte" key={`${x.id}-${i}`} onClick={() => p && onOuvrir(p)} style={{ textAlign: 'left', width: '100%' }} disabled={!p}>
+                <Vignette chemin={p?.photos?.[0] || p?.photos_fiche?.[0] || x.photo} taille={64} />
+                <div className="corps">
+                  <div className="titre">
+                    {i + 1}. {[x.marque, x.modele].filter(Boolean).join(' ')}
+                  </div>
+                  <div className="mvc">{[x.annees, libelleCote(x.cote), x.type_eclairage].filter(Boolean).join(' · ')}</div>
+                  <div className="mvc">
+                    {x.ref_oe ? `Réf. ${x.ref_oe} · ` : ''}
+                    <strong>Quantité : {x.qte}</strong>
+                    {!p ? ' · supprimé de la base' : p.en_commande ? ' · encore dans Commande phare' : ''}
+                  </div>
+                </div>
+              </button>
+            );
+          })}
+        </div>
+        {peutModifier && (
+          <button type="button" className="btn btn-plein" style={{ marginTop: 12 }} onClick={supprimer}>
+            Supprimer cette liste de l’historique
+          </button>
+        )}
+      </Feuille>
+    );
+  }
+
+  return (
+    <Feuille titre="Listes envoyées" onFermer={onFermer}>
+      <div className="aide" style={{ marginTop: 0 }}>
+        Chaque liste envoyée (WhatsApp, WeChat, PDF…) est gardée ici avec ses phares et ses quantités. Touche une liste pour retrouver ses phares.
+      </div>
+      {!listes.length && <Vide titre="Aucune liste envoyée" texte="La prochaine liste que tu envoies depuis Commande phare apparaîtra ici." />}
+      <div className="liste">
+        {listes.map((x) => (
+          <button type="button" className="carte" key={x.id} onClick={() => setOuverte(x.id)} style={{ textAlign: 'left', width: '100%' }}>
+            <div className="corps">
+              <div className="titre">{x.nom || `Liste du ${dateListe(x)}`}</div>
+              <div className="mvc">
+                {x.type === 'pdf' ? 'PDF' : 'Liste'} · {dateListe(x)}
+                {nomEquipe[x.par] ? ` · ${nomEquipe[x.par]}` : ''}
+              </div>
+              <div className="mvc">
+                {nbPhares(x)} phare{nbPhares(x) > 1 ? 's' : ''} ({(x.phares || []).length} modèle{(x.phares || []).length > 1 ? 's' : ''})
+                {voitPrix ? ` · ${prixTexte(total(x))}` : ''}
+              </div>
+            </div>
+          </button>
+        ))}
+      </div>
+    </Feuille>
+  );
 }
 
 function CollerListe({ onFermer, nonCompatible, base2 }) {
@@ -504,10 +702,16 @@ async function partagerListe(phares, setEtat, avecRef = true) {
   }
   setEtat('');
   try {
-    if (fichiers.length && navigator.canShare?.({ files: fichiers })) return await navigator.share({ files: fichiers, text: texte });
-    if (navigator.share) return await navigator.share({ text: texte });
+    if (fichiers.length && navigator.canShare?.({ files: fichiers })) {
+      await navigator.share({ files: fichiers, text: texte });
+      return true;
+    }
+    if (navigator.share) {
+      await navigator.share({ text: texte });
+      return true;
+    }
   } catch (e) {
-    if (e?.name === 'AbortError') return;
+    if (e?.name === 'AbortError') return false;
   }
   try {
     await navigator.clipboard.writeText(texte);
@@ -515,6 +719,7 @@ async function partagerListe(phares, setEtat, avecRef = true) {
   } catch {
     window.prompt('Copie cette liste :', texte);
   }
+  return true;
 }
 
 // PDF de la commande pour le fournisseur : photo + modèle, années, côté, techno, réf., quantité. Ni liens.
@@ -702,10 +907,10 @@ async function listePdf(phares, setEtat, avecRef = true, prix = null) {
     try {
       if (navigator.canShare?.({ files: [fichier] })) {
         await navigator.share({ files: [fichier], title: nom });
-        return;
+        return true;
       }
     } catch (e) {
-      if (e?.name === 'AbortError') return;
+      if (e?.name === 'AbortError') return false;
     }
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -716,8 +921,10 @@ async function listePdf(phares, setEtat, avecRef = true, prix = null) {
     a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 60000);
     setTimeout(() => window.alert(`PDF enregistré dans tes Téléchargements (« ${nom} »).\n\nPour l'envoyer par WeChat : ouvre WeChat sur l'ordinateur, ouvre la discussion du fournisseur et glisse le fichier dedans.`), 400);
+    return true;
   } catch (e) {
     setEtat('');
     window.alert(`Le PDF n'a pas pu être créé : ${e.message || e}`);
+    return false;
   }
 }
