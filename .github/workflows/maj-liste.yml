@@ -1,0 +1,28 @@
+# Enregistrement ponctuel d'une liste de commande envoyée (demandé par le patron), à partir de son PDF.
+# Données chiffrées ; le journal n'affiche que des nombres. Fichier et clé supprimés juste après.
+name: Maj liste commande
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/maj-liste.yml']
+permissions:
+  contents: read
+jobs:
+  maj:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Appliquer
+        env:
+          TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          REF: ${{ secrets.SUPABASE_PROJECT_REF }}
+        run: |
+          API="https://api.supabase.com/v1/projects/$REF/database/query"
+          q() { curl -sS -X POST "$API" -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d "$(jq -n --arg q "$1" '{query:$q}')"; }
+          q "select pem from outil_tmp.cle where id = 1" | jq -r '.[0].pem' > priv.pem
+          openssl pkeyutl -decrypt -inkey priv.pem -pkeyopt rsa_padding_mode:oaep -in tmp-maj/k.enc -out k.txt
+          openssl enc -d -aes-256-cbc -pbkdf2 -in tmp-maj/maj.enc -out maj.sql -pass file:k.txt
+          rm -f priv.pem k.txt
+          echo "Résultat :"; q "$(cat maj.sql)" | jq -c '.'
+          rm -f maj.sql
+          echo "Effacement de la clé :"; q "drop schema if exists outil_tmp cascade" | jq -c '.'
