@@ -826,6 +826,16 @@ function ModifierFournisseur({ f, toutesCats, salons, onFermer, onSupprime, peut
       <div className="deux">
         <Champ label="WhatsApp">
           <input value={x.whatsapp || ''} onChange={maj('whatsapp')} inputMode="tel" placeholder="+86 138…" />
+          {!String(x.whatsapp || '').trim() && String(x.telephone || '').trim() && (
+            <button
+              type="button"
+              className="lien-btn"
+              style={{ padding: '4px 0', fontSize: 12 }}
+              onClick={() => setX((y) => ({ ...y, whatsapp: String(y.telephone).split(/\s*\/\s*/)[0].trim() }))}
+            >
+              Même numéro que le téléphone
+            </button>
+          )}
         </Champ>
         <Champ label="WeChat (ID, si tu l'as)">
           <input value={x.wechat || ''} onChange={maj('wechat')} autoCapitalize="off" autoCorrect="off" />
@@ -863,7 +873,12 @@ function ModifierFournisseur({ f, toutesCats, salons, onFermer, onSupprime, peut
             if (lu && /wa\.me|whatsapp\.com/i.test(lu)) {
               const num = (lu.match(/wa\.me\/(\+?\d{6,})/i) || [])[1];
               setX((y) => ({ ...y, whatsapp_lien: lu, whatsapp: y.whatsapp || (num ? `+${num.replace(/^\+/, '')}` : y.whatsapp) }));
-              setQrContact((q) => ({ ...q, wa: 'QR WhatsApp lu ✓ Le bouton WhatsApp ouvrira directement la discussion.' }));
+              setQrContact((q) => ({
+                ...q,
+                wa: num
+                  ? 'QR WhatsApp lu ✓ Numéro ajouté. Le bouton WhatsApp ouvrira directement la discussion.'
+                  : 'QR WhatsApp lu ✓ Le bouton WhatsApp ouvrira la discussion, mais ce QR ne contient pas le numéro : tape-le dans la case WhatsApp si tu l’as.'
+              }));
             } else {
               setQrContact((q) => ({ ...q, wa: lu ? 'Ce QR n’est pas un QR WhatsApp.' : 'QR illisible : reprends la photo plus près, bien nette.' }));
             }

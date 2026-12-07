@@ -166,7 +166,7 @@ export default function Base({ mode }) {
             <div className="ligne-r" style={{ marginBottom: 8 }}>
               <span>
                 Prix total en ¥ et en €
-                <small>{prixTotal ? 'Total affiché ci-dessous (quantités comprises)' : 'Total caché'}</small>
+                <small>{prixTotal ? 'Total affiché ci-dessous et ajouté à la liste et au PDF envoyés' : 'Total caché, pas envoyé'}</small>
               </span>
               <Interrupteur actif={prixTotal} label="Afficher le prix total en yuans et en euros" onChange={setPrixTotal} />
             </div>
@@ -194,7 +194,8 @@ export default function Base({ mode }) {
                 className="btn"
                 onClick={async () => {
                   const envoi = aEnvoyer;
-                  if (await partagerListe(envoi, setPartage, avecRef)) enregistrerListe(envoi, 'liste', avecRef);
+                  const tot = voitPrix && prixTotal ? totalPrix(envoi, d.prive) : null;
+                  if (await partagerListe(envoi, setPartage, avecRef, tot)) enregistrerListe(envoi, 'liste', avecRef);
                 }}
                 disabled={!!partage}
               >
@@ -205,7 +206,8 @@ export default function Base({ mode }) {
                 className="btn btn-noir"
                 onClick={async () => {
                   const envoi = aEnvoyer;
-                  if (await listePdf(envoi, setPartage, avecRef, voitPrix && avecPrix ? d.prive : null)) enregistrerListe(envoi, 'pdf', avecRef);
+                  const tot = voitPrix && prixTotal ? totalPrix(envoi, d.prive) : null;
+                  if (await listePdf(envoi, setPartage, avecRef, voitPrix && avecPrix ? d.prive : null, tot)) enregistrerListe(envoi, 'pdf', avecRef);
                 }}
                 disabled={!!partage}
               >
@@ -672,19 +674,33 @@ function BlocTotal({ t, selection }) {
 }
 
 // Liste pour le fournisseur : toutes les photos + texte (modèle, côté, réf., quantité). Ni prix, ni liens Google.
-export function texteListe(phares, avecRef = true) {
+// Lignes « Total » (yuans et euros) d'une liste, pour le message et le PDF
+export function lignesTotal(t) {
+  if (!t) return [];
+  const hors = [
+    t.variantes ? `${t.variantes} modèle${t.variantes > 1 ? 's' : ''} à plusieurs prix` : null,
+    t.sansPrix ? `${t.sansPrix} modèle${t.sansPrix > 1 ? 's' : ''} sans prix` : null,
+    t.sansYuan ? `${t.sansYuan} modèle${t.sansYuan > 1 ? 's' : ''} sans prix en ¥` : null,
+    t.sansEur ? `${t.sansEur} modèle${t.sansEur > 1 ? 's' : ''} sans prix en €` : null
+  ].filter(Boolean);
+  return [`Total : ${yuanPdf(t.yuan)} · ${eurPdf(t.eur)} (${t.nb} phare${t.nb > 1 ? 's' : ''})`, hors.length ? `Hors total : ${hors.join(', ')}.` : 'Tous les phares ont un prix.'];
+}
+
+export function texteListe(phares, avecRef = true, total = null) {
   const lignes = [`France Bumper — commande phares — ${new Date().toLocaleDateString('fr-FR')}`, ''];
+  if (total) lignes.push(...lignesTotal(total), '');
   phares.forEach((p, i) => {
     const titre = [p.marque, p.modele].filter(Boolean).join(' ');
     const details = [p.annees, libelleCote(p.cote), p.type_eclairage].filter(Boolean).join(' · ');
-    const qte = `Quantité : ${qte(p)}`;
-    lignes.push(`${i + 1}. ${titre}`, `   ${details}`, avecRef ? `   Réf. ${p.ref_oe || '—'} — ${qte}` : `   ${qte}`, '');
+    const quantite = `Quantité : ${qte(p)}`;
+    lignes.push(`${i + 1}. ${titre}`, `   ${details}`, avecRef ? `   Réf. ${p.ref_oe || '—'} — ${quantite}` : `   ${quantite}`, '');
   });
+  if (total) lignes.push('————', ...lignesTotal(total));
   return lignes.join('\n').trim();
 }
 
-async function partagerListe(phares, setEtat, avecRef = true) {
-  const texte = texteListe(phares, avecRef);
+async function partagerListe(phares, setEtat, avecRef = true, total = null) {
+  const texte = texteListe(phares, avecRef, total);
   setEtat('Préparation des photos…');
   const fichiers = [];
   // Toutes les photos de chaque phare (face, arrière, fiche…), numérotées 1a, 1b, 1c…
@@ -770,7 +786,7 @@ const nbPdf = (n, dec) =>
 const eurPdf = (n) => `${nbPdf(n, 2)} €`;
 const yuanPdf = (n) => `${nbPdf(n, Number.isInteger(Number(n)) ? 0 : 2)} ¥`;
 
-async function listePdf(phares, setEtat, avecRef = true, prix = null) {
+async function listePdf(phares, setEtat, avecRef = true, prix = null, totalSeul = null) {
   try {
     setEtat('Création du PDF…');
     const { jsPDF } = await import('jspdf');
@@ -799,19 +815,17 @@ async function listePdf(phares, setEtat, avecRef = true, prix = null) {
     doc.setFontSize(11);
     doc.text(`${total} phare${total > 1 ? 's' : ''} à commander (${phares.length} modèle${phares.length > 1 ? 's' : ''})`, marge, 27);
     let y = 32;
-    if (prix) {
-      const { eur: totEur, yuan: totYuan, sansPrix, variantes } = totalPrix(phares, prix);
+    // Total en ¥ et en € : avec les prix, ou quand l'interrupteur « Prix total » est activé
+    const tot = prix ? totalPrix(phares, prix) : totalSeul;
+    const [ligneTotal, ligneHors] = lignesTotal(tot);
+    if (tot) {
       doc.setFont('helvetica', 'bold');
       doc.setTextColor(201, 42, 42);
-      doc.text(`Total : ${eurPdf(totEur)}  ·  ${yuanPdf(totYuan)}`, marge, 33);
+      doc.text(ligneTotal, marge, 33);
       doc.setFont('helvetica', 'normal');
       doc.setFontSize(9);
       doc.setTextColor(90, 90, 90);
-      const hors = [
-        variantes ? `${variantes} modèle${variantes > 1 ? 's' : ''} à plusieurs prix` : null,
-        sansPrix ? `${sansPrix} modèle${sansPrix > 1 ? 's' : ''} sans prix` : null
-      ].filter(Boolean);
-      doc.text(hors.length ? `Hors total : ${hors.join(', ')}.` : 'Tous les phares ont un prix.', marge, 38);
+      doc.text(ligneHors, marge, 38);
       y = 43;
     }
     const cote = 42; // taille d'une photo
@@ -901,6 +915,25 @@ async function listePdf(phares, setEtat, avecRef = true, prix = null) {
         }
       }
       y += hBloc;
+    }
+    if (tot) {
+      // Rappel du total en bas de la dernière page
+      if (y + 16 > H - marge) {
+        doc.addPage();
+        page += 1;
+        entete(page);
+        y = 26;
+      }
+      doc.setDrawColor(201, 42, 42);
+      doc.line(marge, y + 2, L - marge, y + 2);
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(12);
+      doc.setTextColor(201, 42, 42);
+      doc.text(ligneTotal, marge, y + 9);
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(9);
+      doc.setTextColor(90, 90, 90);
+      doc.text(ligneHors, marge, y + 14);
     }
     const blob = doc.output('blob');
     const nom = `France-Bumper-commande-phares-${prix ? 'avec-prix-' : ''}${date.replace(/\//g, '-')}.pdf`;
