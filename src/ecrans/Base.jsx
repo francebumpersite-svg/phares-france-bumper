@@ -55,6 +55,7 @@ export default function Base({ mode }) {
   const [selection, setSelection] = useState(new Set());
   const [limite, setLimite] = useState(80);
   const [partage, setPartage] = useState('');
+  const [pret, setPret] = useState(null); // liste ou PDF préparé, en attente de l'appui sur « Envoyer »
   const [avecRef, setAvecRef] = useState(true);
   // Listes envoyées (WhatsApp, WeChat, PDF) : gardées pour retrouver les phares choisis
   const [historique, setHistorique] = useState(false);
@@ -195,7 +196,8 @@ export default function Base({ mode }) {
                 onClick={async () => {
                   const envoi = aEnvoyer;
                   const tot = voitPrix && prixTotal ? totalPrix(envoi, d.prive) : null;
-                  if (await partagerListe(envoi, setPartage, avecRef, tot)) enregistrerListe(envoi, 'liste', avecRef);
+                  const pret = await partagerListe(envoi, setPartage, avecRef, tot);
+                  if (pret) setPret({ ...pret, envoi, type: 'liste', ref: avecRef });
                 }}
                 disabled={!!partage}
               >
@@ -207,7 +209,8 @@ export default function Base({ mode }) {
                 onClick={async () => {
                   const envoi = aEnvoyer;
                   const tot = voitPrix && prixTotal ? totalPrix(envoi, d.prive) : null;
-                  if (await listePdf(envoi, setPartage, avecRef, voitPrix && avecPrix ? d.prive : null, tot)) enregistrerListe(envoi, 'pdf', avecRef);
+                  const pret = await listePdf(envoi, setPartage, avecRef, voitPrix && avecPrix ? d.prive : null, tot);
+                  if (pret) setPret({ ...pret, envoi, type: 'pdf', ref: avecRef });
                 }}
                 disabled={!!partage}
               >
@@ -356,6 +359,34 @@ export default function Base({ mode }) {
             )}
           </div>
         </div>
+      )}
+      {pret && (
+        <Feuille
+          titre={pret.pdf ? 'PDF prêt' : 'Liste prête'}
+          onFermer={() => setPret(null)}
+          pied={
+            <button
+              type="button"
+              className="btn btn-rouge btn-plein"
+              onClick={async () => {
+                const p = pret;
+                if (await envoyerPret(p)) {
+                  enregistrerListe(p.envoi, p.type, p.ref);
+                  setPret(null);
+                }
+              }}
+            >
+              Envoyer (WhatsApp, WeChat…)
+            </button>
+          }
+        >
+          <div className="aide" style={{ marginTop: 0 }}>
+            {pret.pdf
+              ? `PDF de ${pret.envoi.length} modèle${pret.envoi.length > 1 ? 's' : ''} prêt (${(pret.fichiers[0].size / 1048576).toLocaleString('fr-FR', { maximumFractionDigits: 1 })} Mo).`
+              : `Liste de ${pret.envoi.length} modèle${pret.envoi.length > 1 ? 's' : ''} prête, avec ${pret.fichiers.length} photo${pret.fichiers.length > 1 ? 's' : ''}.`}{' '}
+            Appuie sur « Envoyer » pour choisir WhatsApp, WeChat ou une autre appli. La liste sera gardée dans « Listes envoyées ».
+          </div>
+        </Feuille>
       )}
       {historique && (
         <ListesEnvoyees
@@ -719,25 +750,7 @@ async function partagerListe(phares, setEtat, avecRef = true, total = null) {
     }
   }
   setEtat('');
-  try {
-    if (fichiers.length && navigator.canShare?.({ files: fichiers })) {
-      await navigator.share({ files: fichiers, text: texte });
-      return true;
-    }
-    if (navigator.share) {
-      await navigator.share({ text: texte });
-      return true;
-    }
-  } catch (e) {
-    if (e?.name === 'AbortError') return false;
-  }
-  try {
-    await navigator.clipboard.writeText(texte);
-    window.alert('Liste copiée.\n\nOuvre WeChat, va dans la discussion du fournisseur et colle (⌘ + V sur Mac, appui long › Coller sur téléphone).');
-  } catch {
-    window.prompt('Copie cette liste :', texte);
-  }
-  return true;
+  return { fichiers, texte, titre: 'Commande phares', pdf: false };
 }
 
 // PDF de la commande pour le fournisseur : photo + modèle, années, côté, techno, réf., quantité. Ni liens.
@@ -939,27 +952,46 @@ async function listePdf(phares, setEtat, avecRef = true, prix = null, totalSeul 
     const nom = `France-Bumper-commande-phares-${prix ? 'avec-prix-' : ''}${date.replace(/\//g, '-')}.pdf`;
     const fichier = new File([blob], nom, { type: 'application/pdf' });
     setEtat('');
-    try {
-      if (navigator.canShare?.({ files: [fichier] })) {
-        await navigator.share({ files: [fichier], title: nom });
-        return true;
-      }
-    } catch (e) {
-      if (e?.name === 'AbortError') return false;
+    return { fichiers: [fichier], texte: null, titre: nom, pdf: true };
+  } catch (e) {
+    setEtat('');
+    window.alert(`Le PDF n'a pas pu être créé : ${e.message || e}`);
+    return null;
+  }
+}
+
+// Envoi par le menu Partager (WhatsApp, WeChat…). Appelé directement par l'appui sur « Envoyer » :
+// l'iPhone refuse d'ouvrir le partage si on a attendu la préparation (photos, PDF) entre l'appui et l'envoi.
+async function envoyerPret(pret) {
+  try {
+    if (pret.fichiers.length && navigator.canShare?.({ files: pret.fichiers })) {
+      await navigator.share(pret.texte ? { files: pret.fichiers, text: pret.texte } : { files: pret.fichiers, title: pret.titre });
+      return true;
     }
-    const url = URL.createObjectURL(blob);
+    if (!pret.pdf && navigator.share) {
+      await navigator.share({ text: pret.texte });
+      return true;
+    }
+  } catch (e) {
+    if (e?.name === 'AbortError') return false;
+  }
+  if (pret.pdf) {
+    const url = URL.createObjectURL(pret.fichiers[0]);
     const a = document.createElement('a');
     a.href = url;
-    a.download = nom;
+    a.download = pret.titre;
     document.body.appendChild(a);
     a.click();
     a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 60000);
-    setTimeout(() => window.alert(`PDF enregistré dans tes Téléchargements (« ${nom} »).\n\nPour l'envoyer par WeChat : ouvre WeChat sur l'ordinateur, ouvre la discussion du fournisseur et glisse le fichier dedans.`), 400);
+    setTimeout(() => window.alert(`PDF enregistré dans tes Téléchargements (« ${pret.titre} »).\n\nPour l'envoyer par WeChat : ouvre WeChat sur l'ordinateur, ouvre la discussion du fournisseur et glisse le fichier dedans.`), 400);
     return true;
-  } catch (e) {
-    setEtat('');
-    window.alert(`Le PDF n'a pas pu être créé : ${e.message || e}`);
-    return false;
   }
+  try {
+    await navigator.clipboard.writeText(pret.texte);
+    window.alert('Liste copiée.\n\nOuvre WeChat, va dans la discussion du fournisseur et colle (⌘ + V sur Mac, appui long › Coller sur téléphone).');
+  } catch {
+    window.prompt('Copie cette liste :', pret.texte);
+  }
+  return true;
 }
