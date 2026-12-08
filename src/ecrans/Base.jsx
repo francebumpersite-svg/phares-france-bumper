@@ -168,7 +168,11 @@ export default function Base({ mode }) {
             </div>
           )}
           {voitListes && (
-            <button type="button" className="btn btn-plein" style={{ marginBottom: 10 }} onClick={() => setHistorique(true)}>
+            <button type="button" className="btn btn-plein" style={{ marginBottom: 10 }} onClick={() => {
+                chargerListes();
+                setHistorique(true);
+              }}
+            >
               🗂️ Listes envoyées{listes ? ` (${listes.length})` : ''}
             </button>
           )}
