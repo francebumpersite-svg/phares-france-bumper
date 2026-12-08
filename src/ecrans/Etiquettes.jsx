@@ -27,7 +27,7 @@ import {
   nouvelleEtiquette,
   partagerFichier,
   pdfEtiquette,
-  rogner,
+  redresser,
   svgEnCanvas,
   tourner
 } from '../lib/etiquettes.js';
@@ -418,7 +418,7 @@ function Creation({ onAnnuler, onPret }) {
       <Recadreur
         source={fichier}
         titre="Recadre l’étiquette"
-        aide="Tourne la photo pour que l’étiquette soit bien droite, puis déplace les coins sur les bords de l’étiquette."
+        aide="Place les 4 points sur les 4 coins de l’étiquette."
         onAnnuler={() => setEtape('source')}
         onValider={async (canvas) => {
           const r = await d.preparerBlob(await canvasEnBlob(canvas, 'image/jpeg', 0.88), 'jpg', 'image/jpeg');
@@ -547,14 +547,20 @@ function Creation({ onAnnuler, onPret }) {
   );
 }
 
-// ------------------------------------------------------------------ Recadrage (rotation + rectangle)
+// ------------------------------------------------------------------ Recadrage : 4 coins libres (photo de biais)
+const COINS_DEPART = [
+  { x: 0.1, y: 0.3 },
+  { x: 0.9, y: 0.3 },
+  { x: 0.9, y: 0.7 },
+  { x: 0.1, y: 0.7 }
+];
+
 function Recadreur({ source, titre, aide, onValider, onAnnuler, valider = 'Valider' }) {
   const [img, setImg] = useState(null);
   const [quart, setQuart] = useState(0);
-  const [fin, setFin] = useState(0);
-  const angle = quart + fin;
-  const [apercu, setApercu] = useState(null);
-  const [rect, setRect] = useState({ x: 0.08, y: 0.2, l: 0.84, h: 0.6 });
+  const [apercu, setApercu] = useState(null); // { url, l, h }
+  const [coins, setCoins] = useState(COINS_DEPART);
+  const [actif, setActif] = useState(null);
   const [occupe, setOccupe] = useState(false);
   const [erreur, setErreur] = useState('');
   const zone = useRef(null);
@@ -571,44 +577,33 @@ function Recadreur({ source, titre, aide, onValider, onAnnuler, valider = 'Valid
 
   useEffect(() => {
     if (!img) return;
-    const t = setTimeout(() => setApercu(tourner(img, angle, 1100).toDataURL('image/jpeg', 0.85)), 60);
-    return () => clearTimeout(t);
-  }, [img, angle]);
+    const c = tourner(img, quart, 1100);
+    setApercu({ url: c.toDataURL('image/jpeg', 0.85), l: c.width, h: c.height });
+    setCoins(COINS_DEPART);
+  }, [img, quart]);
 
-  function debut(e, poignee) {
+  function debut(e, i) {
     e.preventDefault();
     e.stopPropagation();
-    e.currentTarget.setPointerCapture?.(e.pointerId);
-    glisse.current = { poignee, x: e.clientX, y: e.clientY, rect };
+    zone.current?.setPointerCapture?.(e.pointerId);
+    glisse.current = { i, x: e.clientX, y: e.clientY, depart: coins[i] };
+    setActif(i);
   }
   function bouge(e) {
     const g = glisse.current;
     if (!g || !zone.current) return;
     const z = zone.current.getBoundingClientRect();
-    const dx = (e.clientX - g.x) / z.width;
-    const dy = (e.clientY - g.y) / z.height;
-    const r = { ...g.rect };
-    const min = 0.04;
-    if (g.poignee === 'centre') {
-      r.x = Math.max(0, Math.min(1 - r.l, r.x + dx));
-      r.y = Math.max(0, Math.min(1 - r.h, r.y + dy));
-    } else {
-      if (g.poignee.includes('g')) {
-        const x = Math.max(0, Math.min(r.x + r.l - min, r.x + dx));
-        r.l += r.x - x;
-        r.x = x;
-      }
-      if (g.poignee.includes('d')) r.l = Math.max(min, Math.min(1 - r.x, r.l + dx));
-      if (g.poignee.includes('h')) {
-        const y = Math.max(0, Math.min(r.y + r.h - min, r.y + dy));
-        r.h += r.y - y;
-        r.y = y;
-      }
-      if (g.poignee.includes('b')) r.h = Math.max(min, Math.min(1 - r.y, r.h + dy));
-    }
-    setRect(r);
+    const x = Math.max(0, Math.min(1, g.depart.x + (e.clientX - g.x) / z.width));
+    const y = Math.max(0, Math.min(1, g.depart.y + (e.clientY - g.y) / z.height));
+    setCoins((cs) => cs.map((c, j) => (j === g.i ? { x, y } : c)));
   }
-  const lacher = () => (glisse.current = null);
+  const lacher = () => {
+    glisse.current = null;
+    setActif(null);
+  };
+
+  const pts = coins.map((c) => `${c.x * 100},${c.y * 100}`).join(' ');
+  const loupe = actif != null && apercu ? coins[actif] : null;
 
   return (
     <main className="etq">
@@ -622,23 +617,43 @@ function Recadreur({ source, titre, aide, onValider, onAnnuler, valider = 'Valid
         <div className="etq-attente">Ouverture de la photo…</div>
       ) : (
         <div className="recadre" ref={zone} onPointerMove={bouge} onPointerUp={lacher} onPointerCancel={lacher}>
-          <img src={apercu} alt="Photo à recadrer" draggable={false} />
-          <div
-            className="recadre-cadre"
-            style={{ left: `${rect.x * 100}%`, top: `${rect.y * 100}%`, width: `${rect.l * 100}%`, height: `${rect.h * 100}%` }}
-            onPointerDown={(e) => debut(e, 'centre')}
-          >
-            {['hg', 'hd', 'bg', 'bd'].map((p) => (
-              <span key={p} className={`recadre-coin ${p}`} onPointerDown={(e) => debut(e, p)} />
-            ))}
-          </div>
+          <img src={apercu.url} alt="Photo à recadrer" draggable={false} />
+          <svg className="recadre-svg" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+            <path d={`M0 0H100V100H0Z M${pts.split(' ').join(' L')} Z`} fill="rgba(0,0,0,0.55)" fillRule="evenodd" />
+            <polygon points={pts} fill="none" stroke="#fff" strokeWidth="0.6" vectorEffect="non-scaling-stroke" />
+          </svg>
+          {coins.map((c, i) => (
+            <span
+              key={i}
+              className={actif === i ? 'recadre-coin libre actif' : 'recadre-coin libre'}
+              style={{ left: `${c.x * 100}%`, top: `${c.y * 100}%` }}
+              onPointerDown={(e) => debut(e, i)}
+              role="slider"
+              aria-label={['Coin haut gauche', 'Coin haut droit', 'Coin bas droit', 'Coin bas gauche'][i]}
+            />
+          ))}
+          {loupe && (
+            <div
+              className={loupe.x < 0.5 ? 'recadre-loupe droite' : 'recadre-loupe'}
+              style={{
+                backgroundImage: `url(${apercu.url})`,
+                backgroundSize: `${(zone.current?.clientWidth || 300) * 3}px ${(zone.current?.clientHeight || 300) * 3}px`,
+                backgroundPosition: `${57 - loupe.x * (zone.current?.clientWidth || 300) * 3}px ${57 - loupe.y * (zone.current?.clientHeight || 300) * 3}px`
+              }}
+            >
+              <span className="recadre-mire" />
+            </div>
+          )}
         </div>
       )}
       <div className="bloc">
+        <div className="aide">
+          Pose chaque point rouge sur un coin de l’étiquette, <strong>même si elle est de travers ou prise de biais</strong> : elle sera remise droite et à plat. Une loupe s’affiche pendant que tu bouges un point.
+        </div>
         <div className="etq-qte">
-          <span className="lab">Redresser : {fin > 0 ? '+' : ''}{String(fin).replace('.', ',')}°</span>
+          <span className="lab">Photo à l’envers ?</span>
           <div className="etq-pas">
-            <button type="button" className="btn" onClick={() => setQuart((a) => (a - 90) % 360)} aria-label="Tourner d’un quart de tour à gauche">
+            <button type="button" className="btn" onClick={() => setQuart((a) => (a + 270) % 360)} aria-label="Tourner d’un quart de tour à gauche">
               ↺
             </button>
             <button type="button" className="btn" onClick={() => setQuart((a) => (a + 90) % 360)} aria-label="Tourner d’un quart de tour à droite">
@@ -646,7 +661,9 @@ function Recadreur({ source, titre, aide, onValider, onAnnuler, valider = 'Valid
             </button>
           </div>
         </div>
-        <input type="range" min={-20} max={20} step={0.5} value={fin} onChange={(e) => setFin(Number(e.target.value))} aria-label="Redresser la photo" className="etq-curseur" />
+        <button type="button" className="lien-btn" onClick={() => setCoins(COINS_DEPART)}>
+          Remettre les points au départ
+        </button>
         <button
           type="button"
           className="btn btn-rouge btn-plein"
@@ -654,7 +671,8 @@ function Recadreur({ source, titre, aide, onValider, onAnnuler, valider = 'Valid
           onClick={async () => {
             setOccupe(true);
             try {
-              await onValider(rogner(img, angle, rect));
+              await new Promise((ok) => setTimeout(ok, 30));
+              await onValider(redresser(tourner(img, quart, 2600), coins));
             } catch (e) {
               setErreur(String(e?.message || e));
             } finally {
@@ -797,7 +815,7 @@ function Editeur({ initial, opsDepart, onAnnuler, onEnregistrer }) {
       <Recadreur
         source={decoupe.source}
         titre="Découpe le logo"
-        aide="Encadre juste le logo. Il sera passé en noir et blanc pour l’impression."
+        aide="Place les 4 points autour du logo. Il sera passé en noir et blanc pour l’impression."
         valider="Utiliser ce logo"
         onAnnuler={() => setDecoupe(null)}
         onValider={async (canvas) => {

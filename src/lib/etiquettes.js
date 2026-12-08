@@ -378,3 +378,96 @@ export async function partagerFichier(blob, nom, type) {
   setTimeout(() => URL.revokeObjectURL(url), 60000);
   return 'ouvert';
 }
+
+// --- Redressement d'une photo prise de biais ---
+// coins : 4 points { x, y } en fractions de l'image (haut-gauche, haut-droit, bas-droit, bas-gauche).
+// Renvoie un canvas où l'étiquette est remise droite et à plat (correction de perspective).
+function resoudre(A, b) {
+  const n = b.length;
+  const M = A.map((l, i) => [...l, b[i]]);
+  for (let c = 0; c < n; c++) {
+    let p = c;
+    for (let r = c + 1; r < n; r++) if (Math.abs(M[r][c]) > Math.abs(M[p][c])) p = r;
+    [M[c], M[p]] = [M[p], M[c]];
+    const v = M[c][c];
+    if (Math.abs(v) < 1e-12) return null;
+    for (let k = c; k <= n; k++) M[c][k] /= v;
+    for (let r = 0; r < n; r++) {
+      if (r === c) continue;
+      const f = M[r][c];
+      if (f) for (let k = c; k <= n; k++) M[r][k] -= f * M[c][k];
+    }
+  }
+  return M.map((l) => l[n]);
+}
+
+// Homographie qui envoie les points dst[i] sur src[i]
+function homographie(dst, src) {
+  const A = [];
+  const b = [];
+  for (let i = 0; i < 4; i++) {
+    const [u, v] = dst[i];
+    const [x, y] = src[i];
+    A.push([u, v, 1, 0, 0, 0, -u * x, -v * x]);
+    b.push(x);
+    A.push([0, 0, 0, u, v, 1, -u * y, -v * y]);
+    b.push(y);
+  }
+  const h = resoudre(A, b);
+  return h ? [...h, 1] : null;
+}
+
+export function redresser(source, coins, max = 2200) {
+  const w0 = source.width;
+  const h0 = source.height;
+  const P = coins.map((c) => [c.x * w0, c.y * h0]);
+  const d = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+  let W = Math.max(d(P[0], P[1]), d(P[3], P[2]));
+  let H = Math.max(d(P[0], P[3]), d(P[1], P[2]));
+  const k = Math.min(1, max / Math.max(W, H));
+  W = Math.max(2, Math.round(W * k));
+  H = Math.max(2, Math.round(H * k));
+  const h = homographie(
+    [
+      [0, 0],
+      [W, 0],
+      [W, H],
+      [0, H]
+    ],
+    P
+  );
+  const sortie = document.createElement('canvas');
+  sortie.width = W;
+  sortie.height = H;
+  if (!h) return sortie;
+  const src = source.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, w0, h0).data;
+  const ctx = sortie.getContext('2d');
+  const im = ctx.createImageData(W, H);
+  const o = im.data;
+  for (let v = 0; v < H; v++) {
+    for (let u = 0; u < W; u++) {
+      const z = h[6] * (u + 0.5) + h[7] * (v + 0.5) + h[8];
+      const x = (h[0] * (u + 0.5) + h[1] * (v + 0.5) + h[2]) / z - 0.5;
+      const y = (h[3] * (u + 0.5) + h[4] * (v + 0.5) + h[5]) / z - 0.5;
+      const i = (v * W + u) * 4;
+      const x0 = Math.floor(x);
+      const y0 = Math.floor(y);
+      if (x0 < 0 || y0 < 0 || x0 >= w0 - 1 || y0 >= h0 - 1) {
+        o[i] = o[i + 1] = o[i + 2] = o[i + 3] = 255;
+        continue;
+      }
+      const fx = x - x0;
+      const fy = y - y0;
+      const a = (y0 * w0 + x0) * 4;
+      const bb = a + 4;
+      const c = a + w0 * 4;
+      const dd = c + 4;
+      for (let ch = 0; ch < 3; ch++) {
+        o[i + ch] = (src[a + ch] * (1 - fx) + src[bb + ch] * fx) * (1 - fy) + (src[c + ch] * (1 - fx) + src[dd + ch] * fx) * fy;
+      }
+      o[i + 3] = 255;
+    }
+  }
+  ctx.putImageData(im, 0, 0);
+  return sortie;
+}
