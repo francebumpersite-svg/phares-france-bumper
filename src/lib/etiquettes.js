@@ -353,12 +353,40 @@ export function elementsDepuisLecture({ analyse, codes, W, H }) {
       els.push({ id: uid(), type: 'image', x: n1(box.x * W), y: n1(box.y * H), l: n1(Math.max(2, box.l * W)), h: n1(Math.max(2, box.h * H)), chemin: null, aDecouper: box });
     }
   }
+  // Codes-barres non lus : on prend le texte écrit juste au-dessus ou en dessous (c'est presque toujours son contenu)
+  for (const el of els) {
+    if (el.type !== 'codebarre' || el.contenu) continue;
+    const t = texteProche(els, el);
+    if (t) {
+      el.contenu = t;
+      el.devine = true;
+    }
+  }
   // Codes lus dans le téléphone mais pas repérés par Claude (ou Claude indisponible)
   for (const c of restants) {
     if (c.type === 'datamatrix') els.push({ id: uid(), type: 'datamatrix', x: n1(c.x * W), y: n1(c.y * H), l: n1(Math.max(2, c.l * W)), contenu: c.texte });
     else els.push({ id: uid(), type: 'codebarre', x: n1(c.x * W), y: n1(c.y * H), l: n1(Math.max(5, c.l * W)), h: n1(Math.max(5, c.h * H)), contenu: c.texte, format: c.format });
   }
   return els;
+}
+
+// Texte le plus proche au-dessus ou en dessous d'un code-barres (sans les espaces), ou null
+export function texteProche(elements, cb) {
+  let meilleur = null;
+  for (const t of elements || []) {
+    if (t.type !== 'texte' || !t.texte) continue;
+    const b = boiteElement(t);
+    const commun = Math.min(b.x + b.l, cb.x + cb.l) - Math.max(b.x, cb.x);
+    if (commun < Math.min(b.l, cb.l) * 0.5) continue;
+    const ecart = b.y + b.h <= cb.y + 1 ? cb.y - (b.y + b.h) : b.y >= cb.y + cb.h - 1 ? b.y - (cb.y + cb.h) : null;
+    if (ecart == null || ecart > 4) continue;
+    const contenu = t.texte.replace(/\s+/g, '');
+    // Un code : chiffres et majuscules, pas des mots (« Made in… »)
+    if (contenu.length < 4 || !/^[0-9A-Za-z\-.]+$/.test(contenu) || /[a-z]{3,}/.test(contenu)) continue;
+    const score = Math.max(0, ecart) + (b.y + b.h <= cb.y + 1 ? 0 : 1.5); // au-dessus en priorité
+    if (!meilleur || score < meilleur.score) meilleur = { score, contenu };
+  }
+  return meilleur?.contenu || null;
 }
 
 // --- Impression ---
@@ -396,6 +424,7 @@ export function avertissements(et) {
     if (el.type === 'datamatrix' && !el.contenu) a.push('Un code carré n’a pas de contenu : il ne sera pas imprimé.');
     if (el.type === 'datamatrix' && el.contenu && !matriceDataMatrix(el.contenu, el.rect)) a.push(`Le code carré « ${el.contenu.slice(0, 20)} » ne peut pas être créé.`);
     if (el.type === 'codebarre' && !el.contenu) a.push('Un code-barres n’a pas de contenu : il ne sera pas imprimé.');
+    if (el.type === 'codebarre' && el.contenu && el.devine) a.push(`Code-barres « ${el.contenu.slice(0, 24)} » rempli avec le texte écrit à côté : vérifie-le en scannant l’original si tu peux.`);
     if (el.type === 'codebarre' && el.contenu && !barresCodeBarre(el.contenu, el.format)) a.push(`Le code-barres « ${el.contenu.slice(0, 20)} » ne va pas avec le format ${FORMATS_BARRES[el.format]?.nom || el.format}.`);
     if (el.type === 'image' && !el.chemin) a.push('Un logo n’a pas d’image : il ne sera pas imprimé.');
     const b = boiteElement(el);

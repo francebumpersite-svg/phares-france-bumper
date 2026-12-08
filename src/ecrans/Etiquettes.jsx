@@ -31,6 +31,7 @@ import {
   partagerFichier,
   pdfEtiquette,
   redresser,
+  texteProche,
   svgEnCanvas,
   tourner
 } from '../lib/etiquettes.js';
@@ -1057,8 +1058,13 @@ function Editeur({ initial, opsDepart, onAnnuler, onEnregistrer }) {
           {el.type === 'codebarre' && (
             <>
               <Champ label="Contenu du code-barres" aide={el.contenu ? 'Le code-barres est recréé à l’identique à partir de ce contenu.' : 'Vide : lis le code-barres sur une photo, ou tape les chiffres écrits dessous.'}>
-                <input value={el.contenu} onChange={(e) => majEl(el.id, { contenu: e.target.value })} style={{ fontFamily: 'var(--mono)' }} />
+                <input value={el.contenu} onChange={(e) => majEl(el.id, { contenu: e.target.value, devine: false })} style={{ fontFamily: 'var(--mono)' }} />
               </Champ>
+              {texteProche(et.elements, el) && texteProche(et.elements, el) !== el.contenu && (
+                <button type="button" className="btn" onClick={() => majEl(el.id, { contenu: texteProche(et.elements, el), devine: true })}>
+                  Prendre le texte écrit à côté : {texteProche(et.elements, el)}
+                </button>
+              )}
               <Champ label="Format">
                 <select value={el.format || 'Code128'} onChange={(e) => majEl(el.id, { format: e.target.value })}>
                   {Object.entries(FORMATS_BARRES).map(([k, f]) => (
@@ -1074,7 +1080,7 @@ function Editeur({ initial, opsDepart, onAnnuler, onEnregistrer }) {
                   const i = await chargerImage(URL.createObjectURL(f));
                   const codes = (await lireCodesCarres(tourner(i, 0, 2400))).filter((c) => c.type === 'codebarre');
                   if (!codes.length) return setInfo('Aucun code-barres lisible sur cette photo. Prends-le de plus près, bien à plat et sans reflet.');
-                  majEl(el.id, { contenu: codes[0].texte, format: codes[0].format });
+                  majEl(el.id, { contenu: codes[0].texte, format: codes[0].format, devine: false });
                   setInfo(codes.length > 1 ? `${codes.length} codes-barres trouvés : le premier a été mis. Change-le si ce n’est pas le bon.` : 'Code-barres lu ✓');
                 }}
               />
