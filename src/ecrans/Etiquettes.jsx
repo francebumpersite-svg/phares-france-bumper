@@ -39,6 +39,55 @@ import {
   tourner
 } from '../lib/etiquettes.js';
 
+const MARCHES = { europe: 'Europe', conduite_droite: 'Conduite à droite (UK…)', usa: 'USA' };
+const urlGoogle = (ref, images = false) => `https://www.google.com/search?q=${encodeURIComponent(`${ref} phare`)}${images ? '&tbm=isch' : ''}`;
+
+// Côté en grand : gauche = côté conducteur, droit = côté passager (voiture française)
+function GrandCote({ cote }) {
+  if (cote !== 'gauche' && cote !== 'droit') return <div className="etq-cote inconnu">Côté non indiqué</div>;
+  return (
+    <div className={`etq-cote ${cote}`}>
+      <span className="etq-cote-fleche" aria-hidden="true">
+        {cote === 'gauche' ? '◀' : '▶'}
+      </span>
+      <span>
+        <strong>PHARE {cote === 'gauche' ? 'GAUCHE' : 'DROIT'}</strong>
+        <small>{cote === 'gauche' ? 'côté conducteur' : 'côté passager'}</small>
+      </span>
+    </div>
+  );
+}
+
+function AlerteMarche({ marche, indices }) {
+  if (!marche || marche === 'europe') return null;
+  return (
+    <div className="bandeau erreur etq-marche">
+      <strong>⚠️ {marche === 'usa' ? 'Phare américain (USA)' : 'Phare conduite à droite'} : ne se vend pas en Europe.</strong>
+      {indices && <div>Indices sur l’étiquette : {indices}</div>}
+    </div>
+  );
+}
+
+function BoutonsGoogle({ refs }) {
+  const liste = [...new Set((refs || []).map((r) => String(r || '').trim()).filter(Boolean))];
+  if (!liste.length) return null;
+  return (
+    <div className="etq-google">
+      {liste.map((r) => (
+        <div key={r} className="etq-google-ligne">
+          <span className="etq-ref">{r}</span>
+          <a className="btn" href={urlGoogle(r)} target="_blank" rel="noreferrer">
+            🔎 Google
+          </a>
+          <a className="btn" href={urlGoogle(r, true)} target="_blank" rel="noreferrer">
+            🖼️ Photos
+          </a>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 const titreEtiquette = (e) => [e.marque, e.modele].filter(Boolean).join(' ') || 'Étiquette';
 const nombreOuNull = (v) => {
   const n = Number(String(v ?? '').replace(',', '.'));
@@ -142,6 +191,7 @@ function Liste({ etiquettes, peutModifier, onOuvrir, onNouvelle }) {
                     {[e.annees, e.cote ? libelleCote(e.cote) : null, e.type_eclairage].filter(Boolean).join(' · ')}
                   </div>
                   {e.ref && <div className="etq-ref">{e.ref}</div>}
+                  {e.marche && e.marche !== 'europe' && <div className="etq-pastille-marche">⚠️ {e.marche === 'usa' ? 'USA' : 'Conduite à droite'}</div>}
                 </div>
               </button>
             ))}
@@ -158,6 +208,8 @@ function Fiche({ et, peutModifier, peutSupprimer, onRetour, onModifier, onDupliq
   const [pret, setPret] = useState(null); // { pdf, png }
   const [etat, setEtat] = useState('');
   const [grande, setGrande] = useState(false);
+  const [forcer, setForcer] = useState(false);
+  const horsEurope = et.marche && et.marche !== 'europe';
   const alertes = useMemo(() => avertissements(et), [et]);
   const W = Number(et.largeur_mm);
   const H = Number(et.hauteur_mm);
@@ -197,6 +249,8 @@ function Fiche({ et, peutModifier, peutSupprimer, onRetour, onModifier, onDupliq
         <div className="details">{[et.annees, et.cote ? libelleCote(et.cote) : null, et.type_eclairage].filter(Boolean).join(' · ')}</div>
         {et.ref && <div className="etq-ref grand">{et.ref}</div>}
       </div>
+      <GrandCote cote={et.cote} />
+      <AlerteMarche marche={et.marche} indices={et.infos?.indices_marche} />
 
       <button type="button" className="etq-apercu" onClick={() => setGrande(true)} aria-label="Agrandir l’étiquette">
         <DessinEtiquette et={et} />
@@ -226,8 +280,21 @@ function Fiche({ et, peutModifier, peutSupprimer, onRetour, onModifier, onDupliq
             </button>
           </div>
         </div>
-        <button type="button" className="btn btn-rouge btn-plein etq-imprimer" disabled={!pret} onClick={() => partagerFichier(pret.pdf, `${base}.pdf`, 'application/pdf')}>
-          🖨️ {pret ? 'Imprimer' : 'Préparation…'}
+        <div className="lab">Vérifier que c’est le bon phare</div>
+        <BoutonsGoogle refs={[et.ref, ...(et.infos?.refs || [])]} />
+        {horsEurope && (
+          <div className="etq-ligne">
+            <span>J’ai vérifié, imprimer quand même</span>
+            <Interrupteur actif={forcer} onChange={setForcer} label="Imprimer quand même" />
+          </div>
+        )}
+        <button
+          type="button"
+          className="btn btn-rouge btn-plein etq-imprimer"
+          disabled={!pret || (horsEurope && !forcer)}
+          onClick={() => partagerFichier(pret.pdf, `${base}.pdf`, 'application/pdf')}
+        >
+          🖨️ {!pret ? 'Préparation…' : horsEurope && !forcer ? 'Imprimer (vérifie d’abord)' : 'Imprimer'}
         </button>
         <div className="aide">
           Dans le menu qui s’ouvre : <strong>Imprimer</strong> puis choisis la Brother (téléphone sur le même Wi-Fi), ou choisis l’appli <strong>Brother</strong>.
@@ -339,6 +406,9 @@ function InfosPhare({ et, set }) {
       <Champ label="Côté">
         <Segments valeur={et.cote || ''} onChange={(v) => set({ cote: v || null })} options={[['', '—'], ...Object.entries(COTES).filter(([k]) => k !== 'paire')]} petit />
       </Champ>
+      <Champ label="Marché du phare">
+        <Segments valeur={et.marche || 'europe'} onChange={(v) => set({ marche: v })} options={Object.entries(MARCHES).map(([k, v]) => [k, k === 'conduite_droite' ? 'Conduite à droite' : v])} petit />
+      </Champ>
       <div className="deux">
         <Champ label="Éclairage">
           <input value={et.type_eclairage || ''} onChange={(e) => set({ type_eclairage: e.target.value })} placeholder="LED, xénon…" />
@@ -362,6 +432,7 @@ function Creation({ onAnnuler, onPret }) {
   const [hauteur, setHauteur] = useState('');
   const [message, setMessage] = useState('');
   const [modele, setModele] = useState('');
+  const [verif, setVerif] = useState(null); // { et, ops, refs }
   const set = (c) => setEt((x) => ({ ...x, ...c }));
   const etiquettesMarque = (d.etiquettes || []).filter((e) => !et.marque || e.marque === et.marque);
 
@@ -424,11 +495,16 @@ function Creation({ onAnnuler, onPret }) {
     }
     if (analyse?.reference && !et.ref) ajout.ref = String(analyse.reference);
     if (analyse?.cote && !et.cote && ['gauche', 'droit'].includes(analyse.cote)) ajout.cote = analyse.cote;
+    if (['europe', 'conduite_droite', 'usa'].includes(analyse?.marche)) ajout.marche = analyse.marche;
+    const refs = [...new Set([ajout.ref || et.ref, ...(Array.isArray(analyse?.references) ? analyse.references : [])].map((r) => String(r || '').trim()).filter(Boolean))];
+    ajout.infos = { ...(et.infos || {}), refs: refs.filter((r) => r !== (ajout.ref || et.ref)), indices_marche: analyse?.indices_marche || null };
     const textes = elements.filter((x) => x.type === 'texte').length;
     const nbCodes = elements.filter((x) => (x.type === 'datamatrix' || x.type === 'codebarre') && x.contenu).length;
     const aRemplir = elements.filter((x) => (x.type === 'datamatrix' || x.type === 'codebarre') && !x.contenu).length;
-    onPret(
-      {
+    setVerif({
+      refs,
+      ops,
+      et: {
         ...et,
         ...ajout,
         largeur_mm: W,
@@ -438,9 +514,9 @@ function Creation({ onAnnuler, onPret }) {
         _info:
           info ||
           `${textes} texte${textes > 1 ? 's' : ''} et ${nbCodes} code${nbCodes > 1 ? 's' : ''} lus${aRemplir ? `, ${aRemplir} code${aRemplir > 1 ? 's' : ''} à remplir (photo de près)` : ''}. Vérifie avec la photo d’origine en dessous, puis enlève-la pour voir le rendu imprimé.`
-      },
-      ops
-    );
+      }
+    });
+    setEtape('verif');
   }
 
   if (etape === 'recadrage' && fichier)
@@ -584,6 +660,47 @@ function Creation({ onAnnuler, onPret }) {
           </button>
           <button type="button" className="lien-btn" onClick={() => setEtape('recadrage')}>
             ‹ Recadrer à nouveau
+          </button>
+        </div>
+      )}
+
+      {etape === 'verif' && verif && (
+        <div className="bloc">
+          <h4>4. Est-ce le bon phare ?</h4>
+          <AlerteMarche marche={verif.et.marche} indices={verif.et.infos?.indices_marche} />
+          <Champ label="Référence principale (lue sur l’étiquette)">
+            <input
+              className="etq-ref-saisie"
+              value={verif.et.ref || ''}
+              onChange={(e) => setVerif((v) => ({ ...v, et: { ...v.et, ref: e.target.value } }))}
+              autoCapitalize="characters"
+            />
+          </Champ>
+          <div className="lab">Vérifier sur Google</div>
+          <BoutonsGoogle refs={[verif.et.ref, ...verif.refs]} />
+          {!verif.refs.length && !verif.et.ref && <div className="aide">Aucune référence lue : tape-la à la main ci-dessus.</div>}
+          <GrandCote cote={verif.et.cote} />
+          <Champ label="Côté">
+            <Segments
+              valeur={verif.et.cote || ''}
+              onChange={(v) => setVerif((x) => ({ ...x, et: { ...x.et, cote: v || null } }))}
+              options={[['', '—'], ['gauche', 'Gauche'], ['droit', 'Droit']]}
+              petit
+            />
+          </Champ>
+          <Champ label="Marché du phare">
+            <Segments
+              valeur={verif.et.marche || 'europe'}
+              onChange={(v) => setVerif((x) => ({ ...x, et: { ...x.et, marche: v } }))}
+              options={Object.entries(MARCHES).map(([k, v]) => [k, k === 'conduite_droite' ? 'Conduite à droite' : v])}
+              petit
+            />
+          </Champ>
+          <button type="button" className="btn btn-rouge btn-plein" onClick={() => onPret(verif.et, verif.ops)}>
+            C’est le bon phare, continuer
+          </button>
+          <button type="button" className="lien-btn" onClick={onAnnuler}>
+            Ce n’est pas le bon phare : annuler
           </button>
         </div>
       )}

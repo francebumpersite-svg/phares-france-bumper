@@ -426,3 +426,20 @@ header.top { flex-wrap: wrap; }
 body:has(.barre) .haut-page { bottom: calc(96px + env(safe-area-inset-bottom, 0px)); }
 body:has(.etq-pied) .haut-page { bottom: calc(90px + env(safe-area-inset-bottom, 0px)); }
 body:has(.voile, .visionneuse, .etq-plein) .haut-page { display: none; }
+.etq-cote { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border-radius: 12px; font-size: 14px; }
+.etq-cote strong { display: block; font-size: 22px; letter-spacing: 0.02em; }
+.etq-cote small { display: block; opacity: 0.85; }
+.etq-cote-fleche { font-size: 30px; line-height: 1; }
+.etq-cote.gauche { background: #e7f0fb; color: #12467e; border: 2px solid #2f6db3; }
+.etq-cote.droit { background: #fff1e0; color: #8a4a00; border: 2px solid #d9861c; }
+.etq-cote.droit { flex-direction: row-reverse; justify-content: space-between; }
+.etq-cote.inconnu { background: var(--carte); border: 1px dashed var(--ligne); color: var(--texte-2); justify-content: center; }
+.etq-marche { display: block !important; }
+.etq-marche div { margin-top: 4px; }
+.etq-google { display: grid; gap: 6px; }
+.etq-google-ligne { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.etq-google-ligne .etq-ref { flex: 1 1 100%; margin: 0; font-size: 15px; }
+.etq-google-ligne .btn { flex: 1 1 0; }
+.etq-google-ligne .btn { text-decoration: none; padding: 0 12px; }
+.etq-ref-saisie { font-family: var(--mono); font-size: 18px !important; font-weight: 700; }
+.etq-pastille-marche { display: inline-block; margin-top: 4px; font-size: 12px; font-weight: 700; color: #b3261e; background: #fde8e7; border-radius: 6px; padding: 2px 6px; }

@@ -12,7 +12,10 @@ Réponds UNIQUEMENT avec un objet JSON (sans texte autour, sans balises) :
 {
   "marque": "marque du véhicule si on la reconnaît (logo ou référence), sinon null",
   "reference": "référence principale du phare telle qu'écrite (ex. A117 906 99 00, 7 182 150-01, 5G0 941 006), sinon null",
-  "cote": "gauche, droit ou null (links/left/L = gauche, rechts/right/R = droit)",
+  "cote": "gauche, droit ou null (links/left/L/LH = gauche, rechts/right/R/RH = droit)",
+  "references": ["toutes les références de pièce écrites sur l'étiquette (constructeur et fabricant), telles qu'écrites"],
+  "marche": "europe, conduite_droite, usa ou inconnu",
+  "indices_marche": "en quelques mots, les marquages qui montrent le marché (ex. « DOT et SAE, pas de E dans un cercle »), sinon null",
   "elements": [
     { "type": "texte", "texte": "texte exact d'UNE ligne, recopié sans rien corriger", "x": 0, "y": 0, "l": 0, "h": 0, "gras": false, "barre": false },
     { "type": "datamatrix", "x": 0, "y": 0, "l": 0, "h": 0 },
@@ -29,7 +32,13 @@ Règles :
 - Les flèches s'écrivent avec ← → ↑ ↓.
 - "datamatrix" pour chaque code carré (petits carrés noirs et blancs), "codebarre" pour chaque code-barres à lignes
   verticales (seulement les barres, sans le texte en dessous), "logo" pour un logo de marque ou de fabricant.
-- N'invente rien : si un texte est illisible, ne le mets pas.`;
+- N'invente rien : si un texte est illisible, ne le mets pas.
+Marché du phare, d'après les marquages :
+- "usa" si on voit DOT, SAE, FMVSS ou des codes de faisceau américains sans marque E dans un cercle ;
+- "conduite_droite" si les marquages montrent un phare pour circulation à gauche (Royaume-Uni, Irlande, Japon…) :
+  flèche horizontale pointant vers la droite près de l'homologation, ou mentions RHD, UK, LHT ;
+- "europe" si la marque E dans un cercle est là sans indice de conduite à droite (une double flèche ↔ = réglable, donc europe) ;
+- "inconnu" si on ne peut pas savoir.`;
 
 const CONSIGNE_SENS = `Cette photo montre une étiquette collée sur un phare de voiture. Elle est peut-être à l'envers ou couchée.
 De combien de degrés faut-il tourner la photo, dans le sens des aiguilles d'une montre, pour que les textes se lisent normalement ?
