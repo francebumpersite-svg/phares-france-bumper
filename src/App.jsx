@@ -12,6 +12,7 @@ import ChiffreAffaires from './ecrans/ChiffreAffaires.jsx';
 import { Ruptures, MeilleuresVentes } from './ecrans/Shopify.jsx';
 import Dropshipping, { VueChine } from './ecrans/Dropshipping.jsx';
 import Retours from './ecrans/Retours.jsx';
+import Acomptes from './ecrans/Acomptes.jsx';
 import VenteVendeur from './ecrans/VenteVendeur.jsx';
 import Reglages from './ecrans/Reglages.jsx';
 import Homologation from './ecrans/Homologation.jsx';
@@ -81,6 +82,8 @@ function Coque() {
     if (acces) base = [{ id: 'fournisseurs', label: 'Fournisseurs', vedette: true }, ...base];
     // Chiffre d'affaires : seulement le patron
     if (patron) ajouter({ id: 'chiffre', label: "Chiffre d'affaires" });
+    // Acomptes fournisseurs : seulement le patron
+    if (patron) ajouter({ id: 'acomptes', label: 'Acomptes' });
     // Homologation phares : pour tout le monde (aussi Moussa)
     if (base.length) ajouter({ id: 'homologation', label: 'Homologation phares' });
     return base;
@@ -248,6 +251,7 @@ function Coque() {
       {actif === 'ruptures' && <Ruptures />}
       {actif === 'meilleures_ventes' && <MeilleuresVentes />}
       {actif === 'retours' && <Retours />}
+      {actif === 'acomptes' && patron && <Acomptes />}
       {actif === 'homologation' && <Homologation />}
       {actif === 'reglages' && <Reglages />}
 
