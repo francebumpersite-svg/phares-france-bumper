@@ -2,15 +2,27 @@
 // Sert à l'écran (aperçu, éditeur) et à l'impression (même dessin, converti en image).
 import { forwardRef } from 'react';
 import { srcPhoto } from '../lib/donnees.jsx';
-import { POLICE, boiteElement, cheminMatrice, largeurTexte, matriceDataMatrix } from '../lib/etiquettes.js';
+import { POLICE, boiteElement, cheminMatrice, contourGras, largeurTexte, matriceDataMatrix, niveauGras } from '../lib/etiquettes.js';
 
 function Element({ el, images, impression }) {
   if (el.type === 'texte') {
     const t = Number(el.t) || 3;
     const base = el.y + t * 0.8;
+    const contour = contourGras(el);
     return (
       <g>
-        <text x={el.x} y={base} fontSize={t} fontFamily={POLICE} fontWeight={el.gras ? 700 : 400} fill="#000" style={{ whiteSpace: 'pre' }}>
+        <text
+          x={el.x}
+          y={base}
+          fontSize={t}
+          fontFamily={POLICE}
+          fontWeight={niveauGras(el) ? 700 : 400}
+          fill="#000"
+          stroke={contour ? '#000' : undefined}
+          strokeWidth={contour || undefined}
+          strokeLinejoin={contour ? 'round' : undefined}
+          style={{ whiteSpace: 'pre' }}
+        >
           {el.texte}
         </text>
         {el.barre && <line x1={el.x - t * 0.1} y1={base - t * 0.32} x2={el.x + largeurTexte(el) + t * 0.1} y2={base - t * 0.32} stroke="#000" strokeWidth={Math.max(0.15, t * 0.08)} />}

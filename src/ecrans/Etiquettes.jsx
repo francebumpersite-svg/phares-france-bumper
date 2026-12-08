@@ -21,7 +21,9 @@ import {
   elementsDepuisLecture,
   imagesPourImpression,
   lireCodesCarres,
-  noirEtBlanc,
+  logoNet,
+  NIVEAUX_GRAS,
+  niveauGras,
   nomFichier,
   nouvelElement,
   nouvelleEtiquette,
@@ -393,7 +395,7 @@ function Creation({ onAnnuler, onPret }) {
         morceau.width = Math.max(1, Math.round(b.l * c.width));
         morceau.height = Math.max(1, Math.round(b.h * c.height));
         morceau.getContext('2d').drawImage(c, b.x * c.width, b.y * c.height, morceau.width, morceau.height, 0, 0, morceau.width, morceau.height);
-        const nb = noirEtBlanc(morceau).canvas;
+        const nb = logoNet(morceau).canvas;
         const r = await d.preparerBlob(await canvasEnBlob(nb), 'png', 'image/png');
         el.chemin = r.chemin;
         ops.push(r.op);
@@ -687,6 +689,60 @@ function Recadreur({ source, titre, aide, onValider, onAnnuler, valider = 'Valid
   );
 }
 
+// ------------------------------------------------------------------ Réglage du logo (noir et blanc)
+function ReglageLogo({ canvas, onValider, onAnnuler }) {
+  const depart = useMemo(() => logoNet(canvas, null, true), [canvas]);
+  const [seuil, setSeuil] = useState(depart.seuil);
+  const [lisser, setLisser] = useState(true);
+  const [res, setRes] = useState(depart.canvas);
+  const [occupe, setOccupe] = useState(false);
+  useEffect(() => {
+    const t = setTimeout(() => setRes(logoNet(canvas, seuil, lisser).canvas), 80);
+    return () => clearTimeout(t);
+  }, [canvas, seuil, lisser]);
+  const url = useMemo(() => res.toDataURL('image/png'), [res]);
+  return (
+    <main className="etq">
+      <button type="button" className="lien-btn" onClick={onAnnuler}>
+        ‹ Recadrer à nouveau
+      </button>
+      <h2 className="etq-titre">Règle le logo</h2>
+      <div className="etq-logo-apercu">
+        <img src={url} alt="Logo en noir et blanc" />
+      </div>
+      <div className="bloc">
+        <div className="etq-champ-pas">
+          <span className="lab">Plus clair ↔ plus foncé</span>
+          <input type="range" min={30} max={230} step={1} value={seuil} onChange={(e) => setSeuil(Number(e.target.value))} aria-label="Plus clair ou plus foncé" className="etq-curseur" />
+          <small className="aide">Si des traits disparaissent, va vers « plus foncé ». Si le logo fait des taches, va vers « plus clair ».</small>
+        </div>
+        <div className="etq-ligne">
+          <span>Contours lisses</span>
+          <Interrupteur actif={lisser} onChange={setLisser} label="Contours lisses" />
+        </div>
+        <button type="button" className="lien-btn" onClick={() => setSeuil(depart.seuil)}>
+          Réglage automatique
+        </button>
+        <button
+          type="button"
+          className="btn btn-rouge btn-plein"
+          disabled={occupe}
+          onClick={async () => {
+            setOccupe(true);
+            try {
+              await onValider(res);
+            } finally {
+              setOccupe(false);
+            }
+          }}
+        >
+          {occupe ? 'Un instant…' : 'Utiliser ce logo'}
+        </button>
+      </div>
+    </main>
+  );
+}
+
 // ------------------------------------------------------------------ Éditeur
 function Pas({ label, valeur, pas = 0.5, min = 0.5, max = 500, onChange, unite = 'mm' }) {
   const v = Number(valeur) || 0;
@@ -724,7 +780,7 @@ function Editeur({ initial, opsDepart, onAnnuler, onEnregistrer }) {
   const [calque, setCalque] = useState(!!depart.photo_origine);
   const [opacite, setOpacite] = useState(0.4);
   const [info, setInfo] = useState(_info || '');
-  const [decoupe, setDecoupe] = useState(null); // { elId, source }
+  const [decoupe, setDecoupe] = useState(null); // { elId, source, canvas }
   const [erreur, setErreur] = useState('');
   const [occupe, setOccupe] = useState(false);
   const [zoom, setZoom] = useState(1);
@@ -799,6 +855,24 @@ function Editeur({ initial, opsDepart, onAnnuler, onEnregistrer }) {
     }
   }
 
+  if (decoupe?.canvas) {
+    return (
+      <ReglageLogo
+        canvas={decoupe.canvas}
+        onAnnuler={() => setDecoupe((x) => ({ ...x, canvas: null }))}
+        onValider={async (nb) => {
+          const r = await d.preparerBlob(await canvasEnBlob(nb), 'png', 'image/png');
+          setOps((o) => [...o, r.op]);
+          setEt((x) => ({
+            ...x,
+            elements: x.elements.map((y) => (y.id === decoupe.elId ? { ...y, chemin: r.chemin, h: arrondi((y.l * nb.height) / nb.width) } : y))
+          }));
+          setDecoupe(null);
+        }}
+      />
+    );
+  }
+
   if (decoupe) {
     const choisirPhoto = !decoupe.source;
     if (choisirPhoto)
@@ -815,19 +889,10 @@ function Editeur({ initial, opsDepart, onAnnuler, onEnregistrer }) {
       <Recadreur
         source={decoupe.source}
         titre="Découpe le logo"
-        aide="Place les 4 points autour du logo. Il sera passé en noir et blanc pour l’impression."
-        valider="Utiliser ce logo"
+        aide="Place les 4 points autour du logo. Ensuite tu règles le noir et blanc."
+        valider="Continuer"
         onAnnuler={() => setDecoupe(null)}
-        onValider={async (canvas) => {
-          const nb = noirEtBlanc(canvas).canvas;
-          const r = await d.preparerBlob(await canvasEnBlob(nb), 'png', 'image/png');
-          setOps((o) => [...o, r.op]);
-          setEt((x) => ({
-            ...x,
-            elements: x.elements.map((y) => (y.id === decoupe.elId ? { ...y, chemin: r.chemin, h: arrondi((y.l * nb.height) / nb.width) } : y))
-          }));
-          setDecoupe(null);
-        }}
+        onValider={async (canvas) => setDecoupe((x) => ({ ...x, canvas }))}
       />
     );
   }
@@ -917,9 +982,23 @@ function Editeur({ initial, opsDepart, onAnnuler, onEnregistrer }) {
                 ))}
               </div>
               <Pas label="Taille du texte" valeur={el.t} pas={0.2} min={0.8} max={20} onChange={(v) => majEl(el.id, { t: v })} />
+              <div className="etq-champ-pas">
+                <span className="lab">
+                  Gras : <strong style={{ color: 'var(--noir)' }}>{NIVEAUX_GRAS[niveauGras(el)]}</strong>
+                </span>
+                <input
+                  type="range"
+                  min={0}
+                  max={NIVEAUX_GRAS.length - 1}
+                  step={1}
+                  value={niveauGras(el)}
+                  onChange={(e) => majEl(el.id, { graisse: Number(e.target.value), gras: undefined })}
+                  aria-label="Épaisseur du gras"
+                  className="etq-curseur"
+                />
+                <small className="aide">La taille des lettres ne change pas, seule l’épaisseur du trait change.</small>
+              </div>
               <div className="etq-ligne">
-                <span>Gras</span>
-                <Interrupteur actif={!!el.gras} onChange={(v) => majEl(el.id, { gras: v })} label="Gras" />
                 <span>Barré</span>
                 <Interrupteur actif={!!el.barre} onChange={(v) => majEl(el.id, { barre: v })} label="Barré" />
               </div>

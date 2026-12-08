@@ -30,7 +30,7 @@ export function nouvelElement(type, et) {
   const W = Number(et.largeur_mm) || 90;
   const H = Number(et.hauteur_mm) || 25;
   const id = uid();
-  if (type === 'texte') return { id, type, x: 3, y: H / 2 - 1.5, t: 3, texte: 'Texte', gras: false, barre: false };
+  if (type === 'texte') return { id, type, x: 3, y: H / 2 - 1.5, t: 3, texte: 'Texte', graisse: 0, barre: false };
   if (type === 'datamatrix') return { id, type, x: W / 2 - 5, y: H / 2 - 5, l: 10, contenu: '' };
   if (type === 'emark') return { id, type, x: 3, y: H - 8, d: 6, num: '' };
   if (type === 'cadre') return { id, type, x: 0.5, y: 0.5, l: W - 1, h: H - 1, r: 1.5, ep: 0.3 };
@@ -41,8 +41,16 @@ export function nouvelElement(type, et) {
 export const arrondi = (v, pas = 0.1) => Number((Math.round(Number(v) / pas) * pas).toFixed(2));
 const n1 = (v) => Math.round(Number(v) * 10) / 10;
 
+// Gras réglable : 0 normal, 1 gras, 2 plus gras, 3 gras doublé, 4 très épais (la taille ne change pas)
+export const NIVEAUX_GRAS = ['Normal', 'Gras', 'Plus gras', 'Gras doublé', 'Très épais'];
+export const niveauGras = (el) => (el.graisse != null ? Number(el.graisse) : el.gras ? 1 : 0);
+export const contourGras = (el) => {
+  const n = niveauGras(el);
+  return n >= 2 ? (Number(el.t) || 3) * 0.035 * (n - 1) : 0;
+};
+
 // Largeur approximative d'un texte (Arial ≈ 0,56 × la taille par caractère)
-export const largeurTexte = (el) => Math.max(1, String(el.texte || '').length * el.t * 0.56 * (el.gras ? 1.06 : 1));
+export const largeurTexte = (el) => Math.max(1, String(el.texte || '').length * el.t * 0.56 * (niveauGras(el) ? 1.06 : 1) + contourGras(el));
 
 // --- Codes carrés (DataMatrix) ---
 const cacheDm = new Map();
@@ -256,7 +264,7 @@ export function elementsDepuisLecture({ analyse, codes, W, H }) {
     if (e.type === 'texte' && String(e.texte || '').trim()) {
       const cap = box.h * H;
       const t = Math.max(1, Math.min(12, cap / 0.72));
-      els.push({ id: uid(), type: 'texte', x: n1(box.x * W), y: n1(box.y * H - (t - cap) * 0.55), t: n1(t), texte: String(e.texte).trim(), gras: !!e.gras, barre: !!e.barre });
+      els.push({ id: uid(), type: 'texte', x: n1(box.x * W), y: n1(box.y * H - (t - cap) * 0.55), t: n1(t), texte: String(e.texte).trim(), graisse: e.gras ? 1 : 0, barre: !!e.barre });
     } else if (e.type === 'datamatrix') {
       const i = codesRestants.findIndex((c) => recouvre(c, box));
       if (i >= 0) {
@@ -470,4 +478,51 @@ export function redresser(source, coins, max = 2200) {
   }
   ctx.putImageData(im, 0, 0);
   return sortie;
+}
+
+// Logo net : agrandi, lissé puis passé en noir et blanc (seuil réglable : plus haut = plus foncé)
+export function logoNet(source, seuil = null, lisser = true) {
+  const w0 = source.width;
+  const h0 = source.height;
+  const k = lisser ? Math.max(1, Math.min(4, 700 / Math.max(w0, h0))) : 1;
+  const c = document.createElement('canvas');
+  c.width = Math.max(1, Math.round(w0 * k));
+  c.height = Math.max(1, Math.round(h0 * k));
+  const ctx = c.getContext('2d', { willReadFrequently: true });
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(0, 0, c.width, c.height);
+  ctx.drawImage(source, 0, 0, c.width, c.height);
+  if (lisser) {
+    // Flou léger (moyenne sur un carré) : les bords en escalier deviennent des courbes après le seuil
+    const r = Math.max(1, Math.round(k * 0.7));
+    const im = ctx.getImageData(0, 0, c.width, c.height);
+    const d = im.data;
+    const W = c.width;
+    const H = c.height;
+    const g = new Float32Array(W * H);
+    for (let i = 0; i < W * H; i++) g[i] = 0.299 * d[i * 4] + 0.587 * d[i * 4 + 1] + 0.114 * d[i * 4 + 2];
+    const tmp = new Float32Array(W * H);
+    for (let y = 0; y < H; y++) {
+      let somme = 0;
+      for (let x = -r; x <= r; x++) somme += g[y * W + Math.min(W - 1, Math.max(0, x))];
+      for (let x = 0; x < W; x++) {
+        tmp[y * W + x] = somme / (2 * r + 1);
+        somme += g[y * W + Math.min(W - 1, x + r + 1)] - g[y * W + Math.max(0, x - r)];
+      }
+    }
+    for (let x = 0; x < W; x++) {
+      let somme = 0;
+      for (let y = -r; y <= r; y++) somme += tmp[Math.min(H - 1, Math.max(0, y)) * W + x];
+      for (let y = 0; y < H; y++) {
+        const v = somme / (2 * r + 1);
+        const i = (y * W + x) * 4;
+        d[i] = d[i + 1] = d[i + 2] = v;
+        somme += tmp[Math.min(H - 1, y + r + 1) * W + x] - tmp[Math.max(0, y - r) * W + x];
+      }
+    }
+    ctx.putImageData(im, 0, 0);
+  }
+  return noirEtBlanc(c, seuil);
 }

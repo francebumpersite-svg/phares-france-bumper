@@ -417,3 +417,5 @@ header.top { flex-wrap: wrap; }
 .recadre-loupe { position: absolute; top: 8px; left: 8px; width: 120px; height: 120px; border-radius: 50%; border: 3px solid #fff; box-shadow: 0 2px 10px rgba(0, 0, 0, 0.5); background-repeat: no-repeat; background-color: #000; pointer-events: none; z-index: 3; }
 .recadre-loupe.droite { left: auto; right: 8px; }
 .recadre-mire { position: absolute; left: 50%; top: 50%; width: 14px; height: 14px; margin: -7px 0 0 -7px; border: 2px solid var(--rouge); border-radius: 50%; }
+.etq-logo-apercu { background: repeating-conic-gradient(#eaeaea 0% 25%, #f7f7f7 0% 50%) 50% / 16px 16px; border: 1px solid var(--ligne); border-radius: 10px; padding: 16px; display: flex; justify-content: center; }
+.etq-logo-apercu img { max-width: 100%; max-height: 50vh; image-rendering: auto; background: #fff; box-shadow: 0 1px 6px rgba(0, 0, 0, 0.18); }
