@@ -68,22 +68,38 @@ function AlerteMarche({ marche, indices }) {
   );
 }
 
+// Une seule référence avec un seul bouton ; les autres numéros lus restent cachés (on peut les déplier)
 function BoutonsGoogle({ refs }) {
-  const liste = [...new Set((refs || []).map((r) => String(r || '').trim()).filter(Boolean))];
+  const [autres, setAutres] = useState(false);
+  const vus = new Set();
+  const liste = [];
+  for (const r of refs || []) {
+    const t = String(r || '').trim();
+    const cle = t.replace(/[\s.\-/]/g, '').toUpperCase();
+    if (!t || vus.has(cle)) continue;
+    vus.add(cle);
+    liste.push(t);
+  }
   if (!liste.length) return null;
+  const ligne = (r) => (
+    <div key={r} className="etq-google-ligne">
+      <span className="etq-ref">{r}</span>
+      <a className="btn" href={urlGoogle(r)} target="_blank" rel="noreferrer">
+        🔎 Vérifier sur Google
+      </a>
+    </div>
+  );
   return (
     <div className="etq-google">
-      {liste.map((r) => (
-        <div key={r} className="etq-google-ligne">
-          <span className="etq-ref">{r}</span>
-          <a className="btn" href={urlGoogle(r)} target="_blank" rel="noreferrer">
-            🔎 Google
-          </a>
-          <a className="btn" href={urlGoogle(r, true)} target="_blank" rel="noreferrer">
-            🖼️ Photos
-          </a>
-        </div>
-      ))}
+      {ligne(liste[0])}
+      {liste.length > 1 && (
+        <>
+          <button type="button" className="lien-btn" style={{ justifySelf: 'start', padding: 0 }} onClick={() => setAutres((v) => !v)}>
+            {autres ? 'Cacher les autres numéros' : `Autres numéros lus sur l’étiquette (${liste.length - 1})`}
+          </button>
+          {autres && liste.slice(1).map(ligne)}
+        </>
+      )}
     </div>
   );
 }

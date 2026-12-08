@@ -438,8 +438,8 @@ body:has(.voile, .visionneuse, .etq-plein) .haut-page { display: none; }
 .etq-marche div { margin-top: 4px; }
 .etq-google { display: grid; gap: 6px; }
 .etq-google-ligne { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-.etq-google-ligne .etq-ref { flex: 1 1 100%; margin: 0; font-size: 15px; }
-.etq-google-ligne .btn { flex: 1 1 0; }
+.etq-google-ligne .etq-ref { flex: 1 1 auto; margin: 0; font-size: 15px; }
+.etq-google-ligne .btn { flex: none; }
 .etq-google-ligne .btn { text-decoration: none; padding: 0 12px; }
 .etq-ref-saisie { font-family: var(--mono); font-size: 18px !important; font-weight: 700; }
 .etq-pastille-marche { display: inline-block; margin-top: 4px; font-size: 12px; font-weight: 700; color: #b3261e; background: #fde8e7; border-radius: 6px; padding: 2px 6px; }
