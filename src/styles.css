@@ -419,3 +419,10 @@ header.top { flex-wrap: wrap; }
 .recadre-mire { position: absolute; left: 50%; top: 50%; width: 14px; height: 14px; margin: -7px 0 0 -7px; border: 2px solid var(--rouge); border-radius: 50%; }
 .etq-logo-apercu { background: repeating-conic-gradient(#eaeaea 0% 25%, #f7f7f7 0% 50%) 50% / 16px 16px; border: 1px solid var(--ligne); border-radius: 10px; padding: 16px; display: flex; justify-content: center; }
 .etq-logo-apercu img { max-width: 100%; max-height: 50vh; image-rendering: auto; background: #fff; box-shadow: 0 1px 6px rgba(0, 0, 0, 0.18); }
+
+/* Flèche « remonter en haut » */
+.haut-page { position: fixed; right: 16px; bottom: calc(20px + env(safe-area-inset-bottom, 0px)); z-index: 15; width: 50px; height: 50px; border-radius: 50%; border: none; background: var(--rouge); color: #fff; display: flex; align-items: center; justify-content: center; box-shadow: 0 4px 14px rgba(0, 0, 0, 0.28); padding: 0; }
+.haut-page:active { background: var(--rouge-fonce); transform: scale(0.94); }
+body:has(.barre) .haut-page { bottom: calc(96px + env(safe-area-inset-bottom, 0px)); }
+body:has(.etq-pied) .haut-page { bottom: calc(90px + env(safe-area-inset-bottom, 0px)); }
+body:has(.voile, .visionneuse, .etq-plein) .haut-page { display: none; }

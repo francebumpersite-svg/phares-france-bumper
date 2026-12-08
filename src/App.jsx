@@ -20,6 +20,7 @@ import Homologation from './ecrans/Homologation.jsx';
 const Etiquettes = lazy(() => import('./ecrans/Etiquettes.jsx'));
 import PartageRecu, { lirePartage } from './composants/PartageRecu.jsx';
 import { Convertisseur, PastilleTaux } from './composants/Convertisseur.jsx';
+import RemonterHaut from './composants/RemonterHaut.jsx';
 
 export default function App() {
   const [session, setSession] = useState(undefined);
@@ -235,6 +236,8 @@ function Coque() {
           </nav>
         </div>
       )}
+
+      <RemonterHaut />
 
       {erreur && (
         <div style={{ padding: '0 16px' }}>
