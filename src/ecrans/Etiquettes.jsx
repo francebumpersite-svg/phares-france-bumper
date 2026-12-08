@@ -6,7 +6,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { srcPhoto, useDonnees } from '../lib/donnees.jsx';
 import { appelFonction } from '../lib/supabase.js';
 import { COTES, libelleCote, uid } from '../lib/outils.js';
-import { BoutonPhoto, Champ, Icone, Interrupteur, Segments, Vide } from '../composants/ui.jsx';
+import { Champ, Icone, Interrupteur, Segments, Vide } from '../composants/ui.jsx';
 import DessinEtiquette, { svgImpression } from '../composants/DessinEtiquette.jsx';
 import {
   LIBELLES_ELEMENT,
@@ -273,6 +273,33 @@ function Fiche({ et, peutModifier, peutSupprimer, onRetour, onModifier, onDupliq
   );
 }
 
+// ------------------------------------------------------------------ Photo : appareil photo ou photothèque
+function ChoixPhoto({ onFichier, grand }) {
+  const camera = useRef(null);
+  const galerie = useRef(null);
+  const recu = (e) => {
+    const f = e.target.files?.[0];
+    e.target.value = '';
+    if (f) onFichier(f);
+  };
+  return (
+    <div className={grand ? 'etq-choix-photo grand' : 'etq-choix-photo'}>
+      <button type="button" className="bouton-photo" onClick={() => camera.current?.click()}>
+        <Icone.photo />
+        <span>Prendre une photo</span>
+      </button>
+      <button type="button" className="bouton-photo" onClick={() => galerie.current?.click()}>
+        <span aria-hidden="true" style={{ fontSize: 22 }}>
+          🖼️
+        </span>
+        <span>Choisir dans mes photos</span>
+      </button>
+      <input ref={camera} type="file" accept="image/*" capture="environment" hidden onChange={recu} />
+      <input ref={galerie} type="file" accept="image/*" hidden onChange={recu} />
+    </div>
+  );
+}
+
 // ------------------------------------------------------------------ Infos du phare
 function InfosPhare({ et, set }) {
   const autre = et.marque && !MARQUES_ETIQUETTE.includes(et.marque);
@@ -329,7 +356,6 @@ function Creation({ onAnnuler, onPret }) {
   const [message, setMessage] = useState('');
   const [modele, setModele] = useState('');
   const set = (c) => setEt((x) => ({ ...x, ...c }));
-  const refFichier = useRef(null);
   const etiquettesMarque = (d.etiquettes || []).filter((e) => !et.marque || e.marque === et.marque);
 
   async function lire() {
@@ -427,25 +453,15 @@ function Creation({ onAnnuler, onPret }) {
       {etape === 'source' && (
         <div className="bloc">
           <h4>2. D’où part l’étiquette ?</h4>
-          <button type="button" className="bouton-photo grand" onClick={() => refFichier.current?.click()}>
-            <Icone.photo />
-            <span>Photo de l’ancienne étiquette</span>
-            <small style={{ fontWeight: 500 }}>Les codes carrés et les textes sont lus automatiquement</small>
-          </button>
-          <input
-            ref={refFichier}
-            type="file"
-            accept="image/*"
-            capture="environment"
-            hidden
-            onChange={(e) => {
-              const f = e.target.files?.[0];
-              e.target.value = '';
-              if (!f) return;
+          <div className="lab">Photo de l’ancienne étiquette</div>
+          <ChoixPhoto
+            grand
+            onFichier={(f) => {
               setFichier(f);
               setEtape('recadrage');
             }}
           />
+          <div className="aide">Les codes carrés et les textes sont lus automatiquement.</div>
           {etiquettesMarque.length > 0 && (
             <>
               <Champ label="Ou copier une étiquette existante" aide="Pratique pour le côté opposé ou une autre version du même phare.">
@@ -697,7 +713,6 @@ function Editeur({ initial, opsDepart, onAnnuler, onEnregistrer }) {
   const svg = useRef(null);
   const zoneRef = useRef(null);
   const glisse = useRef(null);
-  const refScan = useRef(null);
 
   const set = (c) => setEt((x) => ({ ...x, ...c }));
   const el = (et.elements || []).find((x) => x.id === sel);
@@ -775,7 +790,7 @@ function Editeur({ initial, opsDepart, onAnnuler, onEnregistrer }) {
             ‹ Retour
           </button>
           <h2 className="etq-titre">Image du logo</h2>
-          <BoutonPhoto grand libelle="Prendre en photo le logo" onPhoto={(r) => setDecoupe((x) => ({ ...x, source: srcPhoto(r.chemin) }))} />
+          <ChoixPhoto grand onFichier={(f) => setDecoupe((x) => ({ ...x, source: f }))} />
         </main>
       );
     return (
@@ -898,19 +913,9 @@ function Editeur({ initial, opsDepart, onAnnuler, onEnregistrer }) {
               <Champ label="Contenu du code" aide={el.contenu ? 'Le code est recréé à l’identique à partir de ce contenu.' : 'Vide : lis le code sur une photo, ou tape son contenu.'}>
                 <textarea value={el.contenu} onChange={(e) => majEl(el.id, { contenu: e.target.value })} style={{ minHeight: 60, fontFamily: 'var(--mono)' }} />
               </Champ>
-              <button type="button" className="btn" onClick={() => refScan.current?.click()}>
-                📷 Lire ce code sur une photo
-              </button>
-              <input
-                ref={refScan}
-                type="file"
-                accept="image/*"
-                capture="environment"
-                hidden
-                onChange={async (e) => {
-                  const f = e.target.files?.[0];
-                  e.target.value = '';
-                  if (!f) return;
+              <div className="lab">Lire ce code sur une photo</div>
+              <ChoixPhoto
+                onFichier={async (f) => {
                   const i = await chargerImage(URL.createObjectURL(f));
                   const codes = await lireCodesCarres(tourner(i, 0, 2400));
                   if (!codes.length) return setInfo('Aucun code carré lisible sur cette photo. Prends-le de plus près, bien net et sans reflet.');

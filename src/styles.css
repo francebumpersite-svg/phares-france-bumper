@@ -408,3 +408,6 @@ header.top { flex-wrap: wrap; }
 .recadre-coin.bd { right: -14px; bottom: -14px; }
 .etq-zone-int { min-width: 100%; }
 .etq-zoom { display: flex; justify-content: center; gap: 6px; }
+.etq-choix-photo { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.etq-choix-photo .bouton-photo { flex-direction: column; text-align: center; min-height: 76px; padding: 8px; }
+.etq-choix-photo.grand .bouton-photo { min-height: 110px; font-size: 15px; }
