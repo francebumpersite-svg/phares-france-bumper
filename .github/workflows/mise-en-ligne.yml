@@ -74,14 +74,19 @@ jobs:
         id: cle
         run: |
           KEY=""
-          for fmt in "-o json" "--output-format json"; do
-            supabase projects api-keys $fmt > cles.json 2>/dev/null || continue
-            KEY=$(jq -r '[.. | objects | select(has("api_key"))] as $k
-              | (($k | map(select(.type == "publishable"))[0].api_key)
-                 // ($k | map(select(.name == "anon"))[0].api_key) // empty)' cles.json 2>/dev/null) || KEY=""
+          # Plusieurs essais : l'API Supabase répond parfois en erreur quelques secondes
+          for essai in 1 2 3 4 5; do
+            for fmt in "-o json" "--output-format json"; do
+              supabase projects api-keys --project-ref "$REF" $fmt > cles.json 2> erreur.txt || { tail -2 erreur.txt; continue; }
+              KEY=$(jq -r '[.. | objects | select(has("api_key"))] as $k
+                | (($k | map(select(.type == "publishable"))[0].api_key)
+                   // ($k | map(select(.name == "anon"))[0].api_key) // empty)' cles.json 2>/dev/null) || KEY=""
+              [ -n "$KEY" ] && break
+            done
             [ -n "$KEY" ] && break
+            sleep $((essai * 10))
           done
-          rm cles.json
+          rm -f cles.json erreur.txt
           if [ -z "$KEY" ]; then echo "::error::Clé publique introuvable"; exit 1; fi
           echo "key=$KEY" >> "$GITHUB_OUTPUT"
 
