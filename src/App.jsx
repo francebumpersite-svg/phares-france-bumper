@@ -91,6 +91,9 @@ function Coque() {
     if (base.length) ajouter({ id: 'homologation', label: 'Homologation phares' });
     // Étiquettes de phares : administrateur, vendeurs, lecture seule (pas le collègue en Chine)
     if (['admin', 'vendeur', 'lecteur'].includes(role)) ajouter({ id: 'etiquettes', label: 'Étiquettes', classe: 'onglet-vert' });
+    // Ordre voulu en tête : Fournisseurs, Étiquettes, Commande phare, puis le reste
+    const tete = ['fournisseurs', 'etiquettes', 'commande'].map((id) => base.find((o) => o.id === id)).filter(Boolean);
+    base = [...tete, ...base.filter((o) => !tete.includes(o))];
     return base;
   }, [role, reglages, acces, patron]);
 
