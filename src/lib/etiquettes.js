@@ -714,8 +714,24 @@ export function detecterEtiquette(source) {
     return o;
   };
 
+  // Luminosité moyenne (dans l'image grise) le long d'un segment décalé de « dec » pixels vers n
+  const lum = (a, b, n, dec) => {
+    let t = 0;
+    let k = 0;
+    for (let i = 1; i < 20; i++) {
+      const f = 0.08 + (0.84 * i) / 20;
+      const x = Math.round(a[0] + (b[0] - a[0]) * f + n[0] * dec);
+      const y = Math.round(a[1] + (b[1] - a[1]) * f + n[1] * dec);
+      if (x < 0 || y < 0 || x >= W || y >= H) continue;
+      t += g[y * W + x];
+      k++;
+    }
+    return k ? t / k : null;
+  };
+
   let meilleur = null;
-  for (const seuil of [otsu, otsu - 25, otsu + 25, otsu - 50]) {
+  for (const seuil of [otsu, otsu + 25, otsu - 25, otsu + 50, otsu - 50]) {
+    if (seuil < 60 || seuil > 245) continue;
     const base = new Uint8Array(W * H);
     for (let i = 0; i < W * H; i++) base[i] = g[i] > seuil ? 1 : 0;
     for (const r of [0, 2, 4]) {
@@ -729,33 +745,22 @@ export function detecterEtiquette(source) {
         vu[p0] = 1;
         let aire = 0;
         let bord = 0;
-        let tl = null;
-        let tr = null;
-        let br = null;
-        let bl = null;
+        const contour = [];
         while (haut) {
           const p = pile[--haut];
           const x = p % W;
           const y = (p - x) / W;
           aire++;
           if (x <= r || y <= r || x >= W - 1 - r || y >= H - 1 - r) bord++;
-          if (!tl || x + y < tl[0] + tl[1]) tl = [x, y];
-          if (!br || x + y > br[0] + br[1]) br = [x, y];
-          if (!tr || x - y > tr[0] - tr[1]) tr = [x, y];
-          if (!bl || x - y < bl[0] - bl[1]) bl = [x, y];
+          if (x === 0 || y === 0 || x === W - 1 || y === H - 1 || !m[p - 1] || !m[p + 1] || !m[p - W] || !m[p + W]) contour.push(x, y);
           if (x > 0 && !vu[p - 1] && m[p - 1]) (vu[p - 1] = 1), (pile[haut++] = p - 1);
           if (x < W - 1 && !vu[p + 1] && m[p + 1]) (vu[p + 1] = 1), (pile[haut++] = p + 1);
           if (y > 0 && !vu[p - W] && m[p - W]) (vu[p - W] = 1), (pile[haut++] = p - W);
           if (y < H - 1 && !vu[p + W] && m[p + W]) (vu[p + W] = 1), (pile[haut++] = p + W);
         }
         if (aire < W * H * 0.03) continue;
-        // On redonne les r pixels rongés aux coins
-        const pts = [
-          [tl[0] - r, tl[1] - r],
-          [tr[0] + r, tr[1] - r],
-          [br[0] + r, br[1] + r],
-          [bl[0] - r, bl[1] + r]
-        ];
+        const pts = quadrilatere(contour, r);
+        if (!pts) continue;
         let surf = 0;
         for (let i = 0; i < 4; i++) {
           const [x1, y1] = pts[i];
@@ -766,18 +771,244 @@ export function detecterEtiquette(source) {
         if (surf < W * H * 0.04 || surf > W * H * 0.97) continue;
         const plein = aire / surf;
         if (plein < 0.4 || plein > 1.3) continue;
+        // Contraste de chaque bord : clair dedans, sombre dehors (une étiquette blanche se détache nettement)
+        const cx = (pts[0][0] + pts[1][0] + pts[2][0] + pts[3][0]) / 4;
+        const cy = (pts[0][1] + pts[1][1] + pts[2][1] + pts[3][1]) / 4;
+        const ecarts = [];
+        let dedans = 0;
+        for (let i = 0; i < 4; i++) {
+          const a = pts[i];
+          const b = pts[(i + 1) % 4];
+          const lg = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+          let n = [-(b[1] - a[1]) / lg, (b[0] - a[0]) / lg];
+          const mx = (a[0] + b[0]) / 2;
+          const my = (a[1] + b[1]) / 2;
+          if (n[0] * (cx - mx) + n[1] * (cy - my) < 0) n = [-n[0], -n[1]];
+          const lIn = lum(a, b, n, 3);
+          const lOut = lum(a, b, n, -3);
+          ecarts.push(lIn != null && lOut != null ? lIn - lOut : 0);
+          dedans += lIn || 0;
+        }
+        const contraste = 0.5 * (ecarts.reduce((s, v) => s + v, 0) / 4) + 0.5 * Math.min(...ecarts);
+        if (contraste < 20) continue;
         const touche = bord / Math.max(1, 2 * (W + H));
-        const score = surf * Math.min(1, plein / 0.75) * (touche > 0.03 ? 0.02 : touche > 0.005 ? 0.4 : 1);
+        const score =
+          surf *
+          Math.min(1, plein / 0.75) *
+          (contraste / 100) ** 2 *
+          (dedans / 4 / 255) *
+          (touche > 0.03 ? 0.02 : touche > 0.005 ? 0.4 : 1);
         if (!meilleur || score > meilleur.score) meilleur = { score, pts };
       }
     }
   }
   if (!meilleur) return null;
-  // Un peu de marge vers l'extérieur (coins arrondis de l'étiquette)
+  // Un tout petit peu de marge vers l'extérieur
   const cx = meilleur.pts.reduce((s, p) => s + p[0], 0) / 4;
   const cy = meilleur.pts.reduce((s, p) => s + p[1], 0) / 4;
   return meilleur.pts.map(([x, y]) => ({
-    x: Math.max(0, Math.min(1, (cx + (x + 0.5 - cx) * 1.02) / W)),
-    y: Math.max(0, Math.min(1, (cy + (y + 0.5 - cy) * 1.03) / H))
+    x: Math.max(0, Math.min(1, (cx + (x + 0.5 - cx) * 1.012) / W)),
+    y: Math.max(0, Math.min(1, (cy + (y + 0.5 - cy) * 1.012) / H))
   }));
+}
+
+// Enveloppe convexe (points [x0, y0, x1, y1…]) → [[x, y]…] dans l'ordre
+function enveloppe(plat) {
+  const P = [];
+  for (let i = 0; i < plat.length; i += 2) P.push([plat[i], plat[i + 1]]);
+  P.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  if (P.length < 3) return P;
+  const croix = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+  const bas = [];
+  for (const p of P) {
+    while (bas.length >= 2 && croix(bas[bas.length - 2], bas[bas.length - 1], p) <= 0) bas.pop();
+    bas.push(p);
+  }
+  const hautL = [];
+  for (let i = P.length - 1; i >= 0; i--) {
+    const p = P[i];
+    while (hautL.length >= 2 && croix(hautL[hautL.length - 2], hautL[hautL.length - 1], p) <= 0) hautL.pop();
+    hautL.push(p);
+  }
+  bas.pop();
+  hautL.pop();
+  return bas.concat(hautL);
+}
+
+// Les 4 coins d'une zone claire : plus grand quadrilatère dans son enveloppe, puis chaque côté recalé
+// sur le bord réel (droite ajustée), ce qui retrouve aussi les coins arrondis. r = pixels rongés à rendre.
+function quadrilatere(contour, r) {
+  const E = enveloppe(contour);
+  const n = E.length;
+  if (n < 4) return null;
+  const aireT = (a, b, c) => Math.abs((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])) / 2;
+  // Départ : la diagonale la plus longue, puis le point le plus loin de chaque côté
+  let cx = 0;
+  let cy = 0;
+  for (const p of E) (cx += p[0]), (cy += p[1]);
+  cx /= n;
+  cy /= n;
+  let ia = 0;
+  for (let i = 0; i < n; i++) if (Math.hypot(E[i][0] - cx, E[i][1] - cy) > Math.hypot(E[ia][0] - cx, E[ia][1] - cy)) ia = i;
+  let ib = ia;
+  for (let i = 0; i < n; i++) if (Math.hypot(E[i][0] - E[ia][0], E[i][1] - E[ia][1]) > Math.hypot(E[ib][0] - E[ia][0], E[ib][1] - E[ia][1])) ib = i;
+  if (ib === ia) return null;
+  const loin = (de, a) => {
+    let best = -1;
+    let bi = -1;
+    for (let k = (de + 1) % n; k !== a; k = (k + 1) % n) {
+      const v = aireT(E[de], E[a], E[k]);
+      if (v > best) (best = v), (bi = k);
+    }
+    return bi;
+  };
+  let q = [ia, loin(ia, ib), ib, loin(ib, ia)];
+  if (q.includes(-1)) return null;
+  // Agrandit le quadrilatère coin par coin jusqu'à ce que plus rien ne bouge
+  for (let tour = 0; tour < 30; tour++) {
+    let bouge = false;
+    for (let j = 0; j < 4; j++) {
+      const avant = q[(j + 3) % 4];
+      const apres = q[(j + 1) % 4];
+      let best = aireT(E[avant], E[q[j]], E[apres]);
+      let bi = q[j];
+      for (let k = (avant + 1) % n; k !== apres; k = (k + 1) % n) {
+        const v = aireT(E[avant], E[k], E[apres]);
+        if (v > best + 1e-9) (best = v), (bi = k);
+      }
+      if (bi !== q[j]) (q[j] = bi), (bouge = true);
+    }
+    if (!bouge) break;
+  }
+  let Q = q.map((i) => E[i]);
+  // Remet dans l'ordre haut-gauche, haut-droit, bas-droit, bas-gauche (sens des aiguilles à l'écran)
+  const mx = (Q[0][0] + Q[1][0] + Q[2][0] + Q[3][0]) / 4;
+  const my = (Q[0][1] + Q[1][1] + Q[2][1] + Q[3][1]) / 4;
+  Q.sort((a, b) => Math.atan2(a[1] - my, a[0] - mx) - Math.atan2(b[1] - my, b[0] - mx));
+  let d0 = 0;
+  for (let i = 1; i < 4; i++) if (Q[i][0] + Q[i][1] < Q[d0][0] + Q[d0][1]) d0 = i;
+  Q = [0, 1, 2, 3].map((i) => Q[(d0 + i) % 4]);
+
+  // Chaque côté : droite ajustée sur les points du contour proches de ce côté (milieu du côté seulement)
+  const droites = [];
+  for (let i = 0; i < 4; i++) {
+    const a = Q[i];
+    const b = Q[(i + 1) % 4];
+    const dx = b[0] - a[0];
+    const dy = b[1] - a[1];
+    const lg = Math.hypot(dx, dy) || 1;
+    const ux = dx / lg;
+    const uy = dy / lg;
+    let nx = -uy;
+    let ny = ux;
+    if (nx * (mx - a[0]) + ny * (my - a[1]) > 0) (nx = -nx), (ny = -ny); // normale vers l'extérieur
+    const tol = Math.max(2, lg * 0.035);
+    let sx = 0;
+    let sy = 0;
+    let k = 0;
+    const choisis = [];
+    for (let j = 0; j < contour.length; j += 2) {
+      const px = contour[j] - a[0];
+      const py = contour[j + 1] - a[1];
+      const t = (px * ux + py * uy) / lg;
+      if (t < 0.12 || t > 0.88) continue;
+      const dist = px * nx + py * ny;
+      if (Math.abs(dist) > tol) continue;
+      choisis.push(contour[j], contour[j + 1]);
+      sx += contour[j];
+      sy += contour[j + 1];
+      k++;
+    }
+    let ox = a[0];
+    let oy = a[1];
+    let vx = ux;
+    let vy = uy;
+    if (k >= 8) {
+      ox = sx / k;
+      oy = sy / k;
+      let sxx = 0;
+      let syy = 0;
+      let sxy = 0;
+      for (let j = 0; j < choisis.length; j += 2) {
+        const px = choisis[j] - ox;
+        const py = choisis[j + 1] - oy;
+        sxx += px * px;
+        syy += py * py;
+        sxy += px * py;
+      }
+      const ang = 0.5 * Math.atan2(2 * sxy, sxx - syy);
+      vx = Math.cos(ang);
+      vy = Math.sin(ang);
+      if (vx * ux + vy * uy < 0) (vx = -vx), (vy = -vy);
+      // Droite trop différente du côté de départ : on garde le côté de départ
+      if (vx * ux + vy * uy < 0.97) (ox = a[0]), (oy = a[1]), (vx = ux), (vy = uy);
+    }
+    // On repousse le bord vers l'extérieur : pixels rongés + demi-pixel du contour
+    ox += nx * (r + 0.5);
+    oy += ny * (r + 0.5);
+    droites.push({ ox, oy, vx, vy });
+  }
+  const diag = Math.hypot(Q[2][0] - Q[0][0], Q[2][1] - Q[0][1]);
+  const res = [];
+  for (let i = 0; i < 4; i++) {
+    const L1 = droites[(i + 3) % 4];
+    const L2 = droites[i];
+    const det = L1.vx * -L2.vy - L1.vy * -L2.vx;
+    let p = null;
+    if (Math.abs(det) > 1e-6) {
+      const t = ((L2.ox - L1.ox) * -L2.vy - (L2.oy - L1.oy) * -L2.vx) / det;
+      p = [L1.ox + L1.vx * t, L1.oy + L1.vy * t];
+    }
+    if (!p || Math.hypot(p[0] - Q[i][0], p[1] - Q[i][1]) > diag * 0.2) p = Q[i];
+    res.push(p);
+  }
+  return res;
+}
+
+// --- Remise à l'endroit d'après les codes-barres de l'étiquette ---
+// Un code-barres se lit de gauche à droite : s'il est à l'envers ou couché, on tourne la photo.
+// Renvoie { canvas, tour } (tour = quart de tour appliqué en degrés, 0 si rien n'a changé ou pas de code lu).
+export async function orienterEtiquette(canvas) {
+  try {
+    const { readBarcodes } = await zxing();
+    const k = Math.min(1, 1600 / Math.max(canvas.width, canvas.height));
+    let c = canvas;
+    if (k < 1) {
+      c = document.createElement('canvas');
+      c.width = Math.round(canvas.width * k);
+      c.height = Math.round(canvas.height * k);
+      c.getContext('2d').drawImage(canvas, 0, 0, c.width, c.height);
+    }
+    const im = c.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, c.width, c.height);
+    const res = await readBarcodes(im, { formats: ['DataMatrix', ...Object.keys(FORMATS_BARRES)], tryHarder: true, tryRotate: true, tryInvert: true, maxNumberOfSymbols: 12 });
+    const votes = [0, 0, 0, 0];
+    for (const r of res) {
+      if (!r.isValid || !r.text) continue;
+      const p = r.position;
+      const ang = (Math.atan2(p.topRight.y - p.topLeft.y, p.topRight.x - p.topLeft.x) * 180) / Math.PI;
+      const q = ((Math.round(ang / 90) % 4) + 4) % 4; // 0 droit, 1 couché vers le bas, 2 à l'envers, 3 couché vers le haut
+      votes[q] += Math.hypot(p.topRight.x - p.topLeft.x, p.topRight.y - p.topLeft.y) * (r.format === 'DataMatrix' ? 0.5 : 1);
+    }
+    let q = 0;
+    for (let i = 1; i < 4; i++) if (votes[i] > votes[q]) q = i;
+    if (!votes[q] || q === 0) return { canvas, tour: 0 };
+    return { canvas: quartDeTour(canvas, (360 - q * 90) % 360), tour: (360 - q * 90) % 360 };
+  } catch {
+    return { canvas, tour: 0 };
+  }
+}
+
+// Tourne un canvas de 90, 180 ou 270 degrés (sens des aiguilles d'une montre)
+export function quartDeTour(canvas, deg) {
+  const d = ((deg % 360) + 360) % 360;
+  if (!d) return canvas;
+  const c = document.createElement('canvas');
+  const couche = d === 90 || d === 270;
+  c.width = couche ? canvas.height : canvas.width;
+  c.height = couche ? canvas.width : canvas.height;
+  const ctx = c.getContext('2d');
+  ctx.translate(c.width / 2, c.height / 2);
+  ctx.rotate((d * Math.PI) / 180);
+  ctx.drawImage(canvas, -canvas.width / 2, -canvas.height / 2);
+  return c;
 }

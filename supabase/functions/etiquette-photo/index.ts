@@ -31,6 +31,10 @@ Règles :
   verticales (seulement les barres, sans le texte en dessous), "logo" pour un logo de marque ou de fabricant.
 - N'invente rien : si un texte est illisible, ne le mets pas.`;
 
+const CONSIGNE_SENS = `Cette photo montre une étiquette collée sur un phare de voiture. Elle est peut-être à l'envers ou couchée.
+De combien de degrés faut-il tourner la photo, dans le sens des aiguilles d'une montre, pour que les textes se lisent normalement ?
+Réponds UNIQUEMENT avec un objet JSON : {"rotation": 0} ou {"rotation": 90} ou {"rotation": 180} ou {"rotation": 270}`;
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
   const sb = admin();
@@ -51,9 +55,11 @@ Deno.serve(async (req) => {
   const L = Number(image.largeur) || 1000;
   const H = Number(image.hauteur) || 1000;
 
+  // Mode « orientation » : on demande seulement de combien tourner la photo pour lire le texte à l'endroit
+  const orientation = corps.mode === "orientation";
   const contenu = [
     { type: "image", source: { type: "base64", media_type: image.type || "image/jpeg", data: String(image.b64) } },
-    { type: "text", text: CONSIGNE(L, H) },
+    { type: "text", text: orientation ? CONSIGNE_SENS : CONSIGNE(L, H) },
   ];
 
   let dernier = "";
@@ -61,7 +67,7 @@ Deno.serve(async (req) => {
     const r = await fetch("https://api.anthropic.com/v1/messages", {
       method: "POST",
       headers: { "x-api-key": cle, "anthropic-version": "2023-06-01", "content-type": "application/json" },
-      body: JSON.stringify({ model: modele, max_tokens: 3000, messages: [{ role: "user", content: contenu }] }),
+      body: JSON.stringify({ model: modele, max_tokens: orientation ? 50 : 3000, messages: [{ role: "user", content: contenu }] }),
     });
     const d = await r.json().catch(() => ({}));
     if (!r.ok) {
@@ -75,6 +81,10 @@ Deno.serve(async (req) => {
     if (!m) return json({ erreur: "Étiquette illisible, reprends une photo plus nette." }, 400);
     try {
       const res = JSON.parse(m[0]);
+      if (orientation) {
+        const r = Number(res.rotation);
+        return json({ ok: true, rotation: [0, 90, 180, 270].includes(r) ? r : 0, modele });
+      }
       // Pixels → fractions de la photo (ce qu'attend l'appli)
       for (const e of res.elements || []) {
         e.x = Number(e.x) / L;

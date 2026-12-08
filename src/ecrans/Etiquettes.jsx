@@ -32,6 +32,8 @@ import {
   partagerFichier,
   pdfEtiquette,
   redresser,
+  orienterEtiquette,
+  quartDeTour,
   texteProche,
   svgEnCanvas,
   tourner
@@ -363,6 +365,14 @@ function Creation({ onAnnuler, onPret }) {
   const set = (c) => setEt((x) => ({ ...x, ...c }));
   const etiquettesMarque = (d.etiquettes || []).filter((e) => !et.marque || e.marque === et.marque);
 
+  async function garderRogne(canvas) {
+    const r = await d.preparerBlob(await canvasEnBlob(canvas, 'image/jpeg', 0.88), 'jpg', 'image/jpeg');
+    setRogne({ canvas, chemin: r.chemin, op: r.op });
+    const W = nombreOuNull(largeur) || 90;
+    setLargeur(String(W));
+    setHauteur(String(arrondi((W * canvas.height) / canvas.width, 0.5)));
+  }
+
   async function lire() {
     const W = nombreOuNull(largeur);
     const H = nombreOuNull(hauteur);
@@ -441,13 +451,22 @@ function Creation({ onAnnuler, onPret }) {
         auto
         aide="Place les 4 points sur les 4 coins de l’étiquette."
         onAnnuler={() => setEtape('source')}
-        onValider={async (canvas) => {
-          const r = await d.preparerBlob(await canvasEnBlob(canvas, 'image/jpeg', 0.88), 'jpg', 'image/jpeg');
-          setRogne({ canvas, chemin: r.chemin, op: r.op });
-          const W = nombreOuNull(largeur) || 90;
-          setLargeur(String(W));
-          setHauteur(String(arrondi((W * canvas.height) / canvas.width, 0.5)));
-          setMessage('');
+        onValider={async (brut) => {
+          // Remise à l'endroit : d'abord avec les codes-barres (dans le téléphone), sinon on demande à Claude
+          let { canvas, tour } = await orienterEtiquette(brut);
+          if (!tour && navigator.onLine) {
+            try {
+              const r = await appelFonction('etiquette-photo', { mode: 'orientation', image: await canvasEnBase64(brut, 800) });
+              if ([90, 180, 270].includes(r.rotation)) {
+                tour = r.rotation;
+                canvas = quartDeTour(brut, tour);
+              }
+            } catch {
+              /* pas grave : on peut tourner à la main */
+            }
+          }
+          await garderRogne(canvas);
+          setMessage(tour ? 'Photo remise à l’endroit toute seule. Si elle est encore mal tournée, utilise les flèches.' : '');
           setEtape('taille');
         }}
       />
@@ -531,6 +550,17 @@ function Creation({ onAnnuler, onPret }) {
         <div className="bloc">
           <h4>3. Taille réelle de l’étiquette</h4>
           <img className="etq-photo" src={srcPhoto(rogne.chemin)} alt="Étiquette recadrée" />
+          <div className="etq-qte">
+            <span className="lab">Étiquette mal tournée ?</span>
+            <div className="etq-pas">
+              <button type="button" className="btn" onClick={() => garderRogne(quartDeTour(rogne.canvas, 270))} aria-label="Tourner d’un quart de tour à gauche">
+                ↺
+              </button>
+              <button type="button" className="btn" onClick={() => garderRogne(quartDeTour(rogne.canvas, 90))} aria-label="Tourner d’un quart de tour à droite">
+                ↻
+              </button>
+            </div>
+          </div>
           <div className="aide">Mesure l’ancienne étiquette avec une règle. La hauteur se calcule toute seule d’après la photo, corrige-la si besoin.</div>
           <div className="deux">
             <Champ label="Largeur (mm)">
