@@ -1,0 +1,1088 @@
+// Onglet « Étiquettes » : base des étiquettes de phares d'origine réparés.
+// Sélecteur (on tape le modèle ou la référence) → l'étiquette sort → Imprimer (menu Partager : Imprimer / appli Brother).
+// Création depuis une photo de l'ancienne étiquette (lecture des codes carrés + lecture des textes par Claude),
+// puis éditeur au millimètre (déplacer au doigt, flèches, tailles).
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { srcPhoto, useDonnees } from '../lib/donnees.jsx';
+import { appelFonction } from '../lib/supabase.js';
+import { COTES, libelleCote, uid } from '../lib/outils.js';
+import { BoutonPhoto, Champ, Icone, Interrupteur, Segments, Vide } from '../composants/ui.jsx';
+import DessinEtiquette, { svgImpression } from '../composants/DessinEtiquette.jsx';
+import {
+  LIBELLES_ELEMENT,
+  MARQUES_ETIQUETTE,
+  arrondi,
+  avertissements,
+  boiteElement,
+  canvasEnBase64,
+  canvasEnBlob,
+  chargerImage,
+  correspond,
+  elementsDepuisLecture,
+  imagesPourImpression,
+  lireCodesCarres,
+  noirEtBlanc,
+  nomFichier,
+  nouvelElement,
+  nouvelleEtiquette,
+  partagerFichier,
+  pdfEtiquette,
+  rogner,
+  svgEnCanvas,
+  tourner
+} from '../lib/etiquettes.js';
+
+const titreEtiquette = (e) => [e.marque, e.modele].filter(Boolean).join(' ') || 'Étiquette';
+const nombreOuNull = (v) => {
+  const n = Number(String(v ?? '').replace(',', '.'));
+  return Number.isFinite(n) && n > 0 ? n : null;
+};
+
+export default function Etiquettes() {
+  const d = useDonnees();
+  const role = d.profil?.role;
+  const peutModifier = role === 'admin' || role === 'vendeur';
+  const etiquettes = d.etiquettes || [];
+  const [vue, setVue] = useState({ type: 'liste' });
+
+  const enregistrer = async (et, ops) => {
+    const l = await d.enregistrerEtiquette(et, ops);
+    setVue({ type: 'fiche', id: l.id });
+  };
+
+  if (vue.type === 'creation') return <Creation onAnnuler={() => setVue({ type: 'liste' })} onPret={(et, ops) => setVue({ type: 'edition', et, ops })} />;
+  if (vue.type === 'edition')
+    return <Editeur initial={vue.et} opsDepart={vue.ops || []} onAnnuler={() => setVue(vue.et.id ? { type: 'fiche', id: vue.et.id } : { type: 'liste' })} onEnregistrer={enregistrer} />;
+  if (vue.type === 'fiche') {
+    const et = etiquettes.find((e) => e.id === vue.id);
+    if (et)
+      return (
+        <Fiche
+          et={et}
+          peutModifier={peutModifier}
+          peutSupprimer={role === 'admin'}
+          onRetour={() => setVue({ type: 'liste' })}
+          onModifier={() => setVue({ type: 'edition', et })}
+          onDupliquer={() => {
+            const { id: _id, created_at: _c, cree_par: _p, updated_at: _u, ...copie } = et;
+            setVue({ type: 'edition', et: { ...copie, elements: (et.elements || []).map((x) => ({ ...x, id: uid() })), note: copie.note || '' } });
+          }}
+          onSupprimer={async () => {
+            if (!window.confirm('Supprimer cette étiquette pour toute l’équipe ?')) return;
+            await d.supprimerEtiquette(et.id);
+            setVue({ type: 'liste' });
+          }}
+        />
+      );
+  }
+  return <Liste etiquettes={etiquettes} peutModifier={peutModifier} onOuvrir={(id) => setVue({ type: 'fiche', id })} onNouvelle={() => setVue({ type: 'creation' })} />;
+}
+
+// ------------------------------------------------------------------ Sélecteur
+function Liste({ etiquettes, peutModifier, onOuvrir, onNouvelle }) {
+  const [q, setQ] = useState('');
+  const [marque, setMarque] = useState('');
+  const marques = useMemo(() => [...new Set(etiquettes.map((e) => e.marque).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'fr')), [etiquettes]);
+  const liste = useMemo(
+    () =>
+      etiquettes
+        .filter((e) => (!marque || e.marque === marque) && correspond(e, q))
+        .sort((a, b) => `${a.marque} ${a.modele} ${a.cote}`.localeCompare(`${b.marque} ${b.modele} ${b.cote}`, 'fr')),
+    [etiquettes, q, marque]
+  );
+  return (
+    <>
+      <div className="outils">
+        <label className="recherche">
+          <Icone.loupe />
+          <input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Modèle ou référence (ex. Classe A, A117 906…)" aria-label="Chercher une étiquette" />
+        </label>
+        {marques.length > 1 && (
+          <div className="puces" role="group" aria-label="Marques">
+            <button type="button" className={marque ? 'puce' : 'puce on'} onClick={() => setMarque('')}>
+              Toutes
+            </button>
+            {marques.map((m) => (
+              <button key={m} type="button" className={marque === m ? 'puce on' : 'puce'} onClick={() => setMarque(marque === m ? '' : m)}>
+                {m}
+              </button>
+            ))}
+          </div>
+        )}
+        {peutModifier && (
+          <button type="button" className="btn btn-rouge btn-plein" onClick={onNouvelle}>
+            + Nouvelle étiquette
+          </button>
+        )}
+      </div>
+      <main>
+        {!liste.length ? (
+          etiquettes.length ? (
+            <Vide titre="Aucune étiquette trouvée" texte="Essaie avec une partie du modèle ou de la référence." />
+          ) : (
+            <Vide titre="Pas encore d’étiquette" texte="Crée la première à partir d’une photo de l’ancienne étiquette." />
+          )
+        ) : (
+          <div className="liste">
+            {liste.map((e) => (
+              <button key={e.id} type="button" className="carte etq-carte" onClick={() => onOuvrir(e.id)}>
+                <div className="etq-mini">
+                  <DessinEtiquette et={e} />
+                </div>
+                <div className="corps">
+                  <div className="titre">{titreEtiquette(e)}</div>
+                  <div className="details">
+                    {[e.annees, e.cote ? libelleCote(e.cote) : null, e.type_eclairage].filter(Boolean).join(' · ')}
+                  </div>
+                  {e.ref && <div className="etq-ref">{e.ref}</div>}
+                </div>
+              </button>
+            ))}
+          </div>
+        )}
+      </main>
+    </>
+  );
+}
+
+// ------------------------------------------------------------------ Fiche + impression
+function Fiche({ et, peutModifier, peutSupprimer, onRetour, onModifier, onDupliquer, onSupprimer }) {
+  const [copies, setCopies] = useState(1);
+  const [pret, setPret] = useState(null); // { pdf, png }
+  const [etat, setEtat] = useState('');
+  const [grande, setGrande] = useState(false);
+  const alertes = useMemo(() => avertissements(et), [et]);
+  const W = Number(et.largeur_mm);
+  const H = Number(et.hauteur_mm);
+
+  // Le PDF est préparé à l'avance : le bouton Imprimer ouvre tout de suite le menu Partager (obligatoire sur iPhone)
+  useEffect(() => {
+    let fini = false;
+    setPret(null);
+    setEtat('Préparation de l’étiquette…');
+    (async () => {
+      try {
+        const images = await imagesPourImpression(et);
+        const svg = await svgImpression(et, images);
+        const canvas = await svgEnCanvas(svg, W, H);
+        const [pdf, png] = await Promise.all([pdfEtiquette(canvas, W, H, copies), canvasEnBlob(canvas)]);
+        if (!fini) {
+          setPret({ pdf, png });
+          setEtat('');
+        }
+      } catch (e) {
+        if (!fini) setEtat(`Impossible de préparer l’étiquette : ${e.message || e}`);
+      }
+    })();
+    return () => {
+      fini = true;
+    };
+  }, [et, copies, W, H]);
+
+  const base = nomFichier(et) || 'Etiquette';
+  return (
+    <main className="etq">
+      <button type="button" className="lien-btn" onClick={onRetour}>
+        ‹ Toutes les étiquettes
+      </button>
+      <div className="etq-tete">
+        <h2 className="etq-titre">{titreEtiquette(et)}</h2>
+        <div className="details">{[et.annees, et.cote ? libelleCote(et.cote) : null, et.type_eclairage].filter(Boolean).join(' · ')}</div>
+        {et.ref && <div className="etq-ref grand">{et.ref}</div>}
+      </div>
+
+      <button type="button" className="etq-apercu" onClick={() => setGrande(true)} aria-label="Agrandir l’étiquette">
+        <DessinEtiquette et={et} />
+      </button>
+      <div className="aide" style={{ textAlign: 'center' }}>
+        Taille : {W} × {H} mm
+      </div>
+
+      {alertes.length > 0 && (
+        <div className="bandeau attention">
+          {alertes.map((a) => (
+            <div key={a}>⚠️ {a}</div>
+          ))}
+        </div>
+      )}
+
+      <div className="bloc">
+        <div className="etq-qte">
+          <span className="lab">Nombre d’étiquettes</span>
+          <div className="etq-pas">
+            <button type="button" className="btn" onClick={() => setCopies((c) => Math.max(1, c - 1))} aria-label="Une de moins">
+              −
+            </button>
+            <strong aria-live="polite">{copies}</strong>
+            <button type="button" className="btn" onClick={() => setCopies((c) => Math.min(50, c + 1))} aria-label="Une de plus">
+              +
+            </button>
+          </div>
+        </div>
+        <button type="button" className="btn btn-rouge btn-plein etq-imprimer" disabled={!pret} onClick={() => partagerFichier(pret.pdf, `${base}.pdf`, 'application/pdf')}>
+          🖨️ {pret ? 'Imprimer' : 'Préparation…'}
+        </button>
+        <div className="aide">
+          Dans le menu qui s’ouvre : <strong>Imprimer</strong> puis choisis la Brother (téléphone sur le même Wi-Fi), ou choisis l’appli <strong>Brother</strong>.
+        </div>
+        <button type="button" className="lien-btn" disabled={!pret} onClick={() => partagerFichier(pret.png, `${base}.png`, 'image/png')}>
+          Envoyer en image (pour l’appli Brother iPrint&Label)
+        </button>
+        {etat && <div className="aide">{etat}</div>}
+      </div>
+
+      {et.note && (
+        <div className="bloc">
+          <div className="lab">Note</div>
+          <div>{et.note}</div>
+        </div>
+      )}
+
+      {et.photo_origine && (
+        <div className="bloc">
+          <div className="lab">Photo de l’ancienne étiquette</div>
+          <img className="etq-photo" src={srcPhoto(et.photo_origine)} alt="Ancienne étiquette" loading="lazy" />
+        </div>
+      )}
+
+      {peutModifier && (
+        <div className="etq-actions">
+          <button type="button" className="btn btn-noir" onClick={onModifier}>
+            Modifier
+          </button>
+          <button type="button" className="btn" onClick={onDupliquer}>
+            Copier pour un autre phare
+          </button>
+          {peutSupprimer && (
+            <button type="button" className="btn btn-danger" onClick={onSupprimer}>
+              Supprimer
+            </button>
+          )}
+        </div>
+      )}
+
+      {grande && (
+        <div className="etq-plein" onClick={() => setGrande(false)} role="dialog" aria-label="Étiquette en grand">
+          <DessinEtiquette et={et} />
+          <div className="aide" style={{ color: '#ddd' }}>
+            Touche pour fermer
+          </div>
+        </div>
+      )}
+    </main>
+  );
+}
+
+// ------------------------------------------------------------------ Infos du phare
+function InfosPhare({ et, set }) {
+  const autre = et.marque && !MARQUES_ETIQUETTE.includes(et.marque);
+  return (
+    <>
+      <Champ label="Marque">
+        <select value={autre ? '__autre' : et.marque || ''} onChange={(e) => set({ marque: e.target.value === '__autre' ? ' ' : e.target.value })}>
+          <option value="">Choisir…</option>
+          {MARQUES_ETIQUETTE.map((m) => (
+            <option key={m} value={m}>
+              {m}
+            </option>
+          ))}
+          <option value="__autre">Autre marque…</option>
+        </select>
+      </Champ>
+      {autre && (
+        <Champ label="Nom de la marque">
+          <input value={et.marque.trim()} onChange={(e) => set({ marque: e.target.value || ' ' })} />
+        </Champ>
+      )}
+      <div className="deux">
+        <Champ label="Modèle">
+          <input value={et.modele || ''} onChange={(e) => set({ modele: e.target.value })} placeholder="ex. Classe A W176" />
+        </Champ>
+        <Champ label="Années">
+          <input value={et.annees || ''} onChange={(e) => set({ annees: e.target.value })} placeholder="ex. 2015-2018" />
+        </Champ>
+      </div>
+      <Champ label="Côté">
+        <Segments valeur={et.cote || ''} onChange={(v) => set({ cote: v || null })} options={[['', '—'], ...Object.entries(COTES).filter(([k]) => k !== 'paire')]} petit />
+      </Champ>
+      <div className="deux">
+        <Champ label="Éclairage">
+          <input value={et.type_eclairage || ''} onChange={(e) => set({ type_eclairage: e.target.value })} placeholder="LED, xénon…" />
+        </Champ>
+        <Champ label="Référence du phare">
+          <input value={et.ref || ''} onChange={(e) => set({ ref: e.target.value })} placeholder="ex. A117 906 99 00" autoCapitalize="characters" />
+        </Champ>
+      </div>
+    </>
+  );
+}
+
+// ------------------------------------------------------------------ Création
+function Creation({ onAnnuler, onPret }) {
+  const d = useDonnees();
+  const [et, setEt] = useState(nouvelleEtiquette());
+  const [etape, setEtape] = useState('infos'); // infos | source | recadrage | taille | lecture
+  const [fichier, setFichier] = useState(null);
+  const [rogne, setRogne] = useState(null); // { canvas, chemin, op }
+  const [largeur, setLargeur] = useState('');
+  const [hauteur, setHauteur] = useState('');
+  const [message, setMessage] = useState('');
+  const [modele, setModele] = useState('');
+  const set = (c) => setEt((x) => ({ ...x, ...c }));
+  const refFichier = useRef(null);
+  const etiquettesMarque = (d.etiquettes || []).filter((e) => !et.marque || e.marque === et.marque);
+
+  async function lire() {
+    const W = nombreOuNull(largeur);
+    const H = nombreOuNull(hauteur);
+    if (!W || !H) return setMessage('Mets la largeur et la hauteur de l’étiquette en mm (mesure l’ancienne avec une règle).');
+    setEtape('lecture');
+    setMessage('Lecture des codes carrés…');
+    const ops = [rogne.op];
+    const codes = await lireCodesCarres(rogne.canvas);
+    let analyse = null;
+    let info = '';
+    if (navigator.onLine) {
+      setMessage(`${codes.length} code${codes.length > 1 ? 's' : ''} carré${codes.length > 1 ? 's' : ''} lu${codes.length > 1 ? 's' : ''}. Lecture des textes…`);
+      try {
+        const r = await appelFonction('etiquette-photo', { image: await canvasEnBase64(rogne.canvas) });
+        analyse = r.resultat;
+      } catch (e) {
+        const m = String(e?.message || e);
+        info = m.includes('CLE_MANQUANTE')
+          ? 'La lecture automatique des textes n’est pas activée (clé Claude à ajouter dans les réglages du serveur). Ajoute les textes à la main.'
+          : `Textes non lus (${m}). Ajoute-les à la main, en suivant la photo en transparence.`;
+      }
+    } else {
+      info = 'Pas de réseau : seuls les codes carrés ont été lus. Ajoute les textes à la main, en suivant la photo en transparence.';
+    }
+    const elements = elementsDepuisLecture({ analyse, codes, W, H });
+    // Logos : découpés dans la photo et passés en noir et blanc
+    for (const el of elements) {
+      if (el.type !== 'image' || !el.aDecouper) continue;
+      try {
+        const b = el.aDecouper;
+        const c = rogne.canvas;
+        const morceau = document.createElement('canvas');
+        morceau.width = Math.max(1, Math.round(b.l * c.width));
+        morceau.height = Math.max(1, Math.round(b.h * c.height));
+        morceau.getContext('2d').drawImage(c, b.x * c.width, b.y * c.height, morceau.width, morceau.height, 0, 0, morceau.width, morceau.height);
+        const nb = noirEtBlanc(morceau).canvas;
+        const r = await d.preparerBlob(await canvasEnBlob(nb), 'png', 'image/png');
+        el.chemin = r.chemin;
+        ops.push(r.op);
+      } catch {
+        /* logo laissé vide : à refaire dans l'éditeur */
+      }
+      delete el.aDecouper;
+    }
+    const ajout = {};
+    if (analyse?.marque && !et.marque) {
+      const m = MARQUES_ETIQUETTE.find((x) => x.toLowerCase() === String(analyse.marque).toLowerCase().replace('mercedes-benz', 'mercedes'));
+      ajout.marque = m || String(analyse.marque);
+    }
+    if (analyse?.reference && !et.ref) ajout.ref = String(analyse.reference);
+    if (analyse?.cote && !et.cote && ['gauche', 'droit'].includes(analyse.cote)) ajout.cote = analyse.cote;
+    const textes = elements.filter((x) => x.type === 'texte').length;
+    onPret({ ...et, ...ajout, largeur_mm: W, hauteur_mm: H, elements, photo_origine: rogne.chemin, _info: info || `${textes} texte${textes > 1 ? 's' : ''} et ${codes.length} code${codes.length > 1 ? 's' : ''} carré${codes.length > 1 ? 's' : ''} lus. Vérifie chaque ligne avec la photo en transparence, puis enregistre.` }, ops);
+  }
+
+  if (etape === 'recadrage' && fichier)
+    return (
+      <Recadreur
+        source={fichier}
+        titre="Recadre l’étiquette"
+        aide="Tourne la photo pour que l’étiquette soit bien droite, puis déplace les coins sur les bords de l’étiquette."
+        onAnnuler={() => setEtape('source')}
+        onValider={async (canvas) => {
+          const r = await d.preparerBlob(await canvasEnBlob(canvas, 'image/jpeg', 0.88), 'jpg', 'image/jpeg');
+          setRogne({ canvas, chemin: r.chemin, op: r.op });
+          const W = nombreOuNull(largeur) || 90;
+          setLargeur(String(W));
+          setHauteur(String(arrondi((W * canvas.height) / canvas.width, 0.5)));
+          setMessage('');
+          setEtape('taille');
+        }}
+      />
+    );
+
+  return (
+    <main className="etq">
+      <button type="button" className="lien-btn" onClick={onAnnuler}>
+        ‹ Annuler
+      </button>
+      <h2 className="etq-titre">Nouvelle étiquette</h2>
+
+      {etape === 'infos' && (
+        <div className="bloc">
+          <h4>1. Le phare</h4>
+          <InfosPhare et={et} set={set} />
+          <button type="button" className="btn btn-rouge btn-plein" disabled={!et.marque?.trim()} onClick={() => setEtape('source')}>
+            Continuer
+          </button>
+          {!et.marque?.trim() && <div className="aide">Choisis au moins la marque. Le reste peut être lu sur la photo.</div>}
+        </div>
+      )}
+
+      {etape === 'source' && (
+        <div className="bloc">
+          <h4>2. D’où part l’étiquette ?</h4>
+          <button type="button" className="bouton-photo grand" onClick={() => refFichier.current?.click()}>
+            <Icone.photo />
+            <span>Photo de l’ancienne étiquette</span>
+            <small style={{ fontWeight: 500 }}>Les codes carrés et les textes sont lus automatiquement</small>
+          </button>
+          <input
+            ref={refFichier}
+            type="file"
+            accept="image/*"
+            capture="environment"
+            hidden
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              e.target.value = '';
+              if (!f) return;
+              setFichier(f);
+              setEtape('recadrage');
+            }}
+          />
+          {etiquettesMarque.length > 0 && (
+            <>
+              <Champ label="Ou copier une étiquette existante" aide="Pratique pour le côté opposé ou une autre version du même phare.">
+                <select value={modele} onChange={(e) => setModele(e.target.value)}>
+                  <option value="">Choisir…</option>
+                  {etiquettesMarque.map((x) => (
+                    <option key={x.id} value={x.id}>
+                      {[x.marque, x.modele, x.cote ? libelleCote(x.cote) : null, x.ref].filter(Boolean).join(' · ')}
+                    </option>
+                  ))}
+                </select>
+              </Champ>
+              <button
+                type="button"
+                className="btn"
+                disabled={!modele}
+                onClick={() => {
+                  const src = etiquettesMarque.find((x) => x.id === modele);
+                  onPret(
+                    {
+                      ...et,
+                      largeur_mm: src.largeur_mm,
+                      hauteur_mm: src.hauteur_mm,
+                      photo_origine: src.photo_origine,
+                      elements: (src.elements || []).map((x) => ({ ...x, id: uid() })),
+                      _info: 'Copie faite : change la référence, le côté et les codes carrés qui diffèrent.'
+                    },
+                    []
+                  );
+                }}
+              >
+                Copier cette étiquette
+              </button>
+            </>
+          )}
+          <button type="button" className="lien-btn" onClick={() => onPret({ ...et, _info: 'Étiquette vide : règle la taille puis ajoute les éléments.' }, [])}>
+            Partir d’une étiquette vide
+          </button>
+          <button type="button" className="lien-btn" onClick={() => setEtape('infos')}>
+            ‹ Retour
+          </button>
+        </div>
+      )}
+
+      {etape === 'taille' && rogne && (
+        <div className="bloc">
+          <h4>3. Taille réelle de l’étiquette</h4>
+          <img className="etq-photo" src={srcPhoto(rogne.chemin)} alt="Étiquette recadrée" />
+          <div className="aide">Mesure l’ancienne étiquette avec une règle. La hauteur se calcule toute seule d’après la photo, corrige-la si besoin.</div>
+          <div className="deux">
+            <Champ label="Largeur (mm)">
+              <input
+                inputMode="decimal"
+                value={largeur}
+                onChange={(e) => {
+                  setLargeur(e.target.value);
+                  const W = nombreOuNull(e.target.value);
+                  if (W) setHauteur(String(arrondi((W * rogne.canvas.height) / rogne.canvas.width, 0.5)));
+                }}
+              />
+            </Champ>
+            <Champ label="Hauteur (mm)">
+              <input inputMode="decimal" value={hauteur} onChange={(e) => setHauteur(e.target.value)} />
+            </Champ>
+          </div>
+          {message && <div className="bandeau attention">{message}</div>}
+          <button type="button" className="btn btn-rouge btn-plein" onClick={lire}>
+            Lire l’étiquette
+          </button>
+          <button type="button" className="lien-btn" onClick={() => setEtape('recadrage')}>
+            ‹ Recadrer à nouveau
+          </button>
+        </div>
+      )}
+
+      {etape === 'lecture' && (
+        <div className="bloc" aria-live="polite">
+          <h4>Lecture en cours</h4>
+          <div className="etq-attente">{message || 'Lecture…'}</div>
+        </div>
+      )}
+    </main>
+  );
+}
+
+// ------------------------------------------------------------------ Recadrage (rotation + rectangle)
+function Recadreur({ source, titre, aide, onValider, onAnnuler, valider = 'Valider' }) {
+  const [img, setImg] = useState(null);
+  const [quart, setQuart] = useState(0);
+  const [fin, setFin] = useState(0);
+  const angle = quart + fin;
+  const [apercu, setApercu] = useState(null);
+  const [rect, setRect] = useState({ x: 0.08, y: 0.2, l: 0.84, h: 0.6 });
+  const [occupe, setOccupe] = useState(false);
+  const [erreur, setErreur] = useState('');
+  const zone = useRef(null);
+  const glisse = useRef(null);
+
+  useEffect(() => {
+    let url = null;
+    const src = typeof source === 'string' ? source : (url = URL.createObjectURL(source));
+    chargerImage(src)
+      .then(setImg)
+      .catch(() => setErreur('Photo illisible.'));
+    return () => url && URL.revokeObjectURL(url);
+  }, [source]);
+
+  useEffect(() => {
+    if (!img) return;
+    const t = setTimeout(() => setApercu(tourner(img, angle, 1100).toDataURL('image/jpeg', 0.85)), 60);
+    return () => clearTimeout(t);
+  }, [img, angle]);
+
+  function debut(e, poignee) {
+    e.preventDefault();
+    e.stopPropagation();
+    e.currentTarget.setPointerCapture?.(e.pointerId);
+    glisse.current = { poignee, x: e.clientX, y: e.clientY, rect };
+  }
+  function bouge(e) {
+    const g = glisse.current;
+    if (!g || !zone.current) return;
+    const z = zone.current.getBoundingClientRect();
+    const dx = (e.clientX - g.x) / z.width;
+    const dy = (e.clientY - g.y) / z.height;
+    const r = { ...g.rect };
+    const min = 0.04;
+    if (g.poignee === 'centre') {
+      r.x = Math.max(0, Math.min(1 - r.l, r.x + dx));
+      r.y = Math.max(0, Math.min(1 - r.h, r.y + dy));
+    } else {
+      if (g.poignee.includes('g')) {
+        const x = Math.max(0, Math.min(r.x + r.l - min, r.x + dx));
+        r.l += r.x - x;
+        r.x = x;
+      }
+      if (g.poignee.includes('d')) r.l = Math.max(min, Math.min(1 - r.x, r.l + dx));
+      if (g.poignee.includes('h')) {
+        const y = Math.max(0, Math.min(r.y + r.h - min, r.y + dy));
+        r.h += r.y - y;
+        r.y = y;
+      }
+      if (g.poignee.includes('b')) r.h = Math.max(min, Math.min(1 - r.y, r.h + dy));
+    }
+    setRect(r);
+  }
+  const lacher = () => (glisse.current = null);
+
+  return (
+    <main className="etq">
+      <button type="button" className="lien-btn" onClick={onAnnuler}>
+        ‹ Retour
+      </button>
+      <h2 className="etq-titre">{titre}</h2>
+      {aide && <div className="aide">{aide}</div>}
+      {erreur && <div className="bandeau erreur">{erreur}</div>}
+      {!apercu ? (
+        <div className="etq-attente">Ouverture de la photo…</div>
+      ) : (
+        <div className="recadre" ref={zone} onPointerMove={bouge} onPointerUp={lacher} onPointerCancel={lacher}>
+          <img src={apercu} alt="Photo à recadrer" draggable={false} />
+          <div
+            className="recadre-cadre"
+            style={{ left: `${rect.x * 100}%`, top: `${rect.y * 100}%`, width: `${rect.l * 100}%`, height: `${rect.h * 100}%` }}
+            onPointerDown={(e) => debut(e, 'centre')}
+          >
+            {['hg', 'hd', 'bg', 'bd'].map((p) => (
+              <span key={p} className={`recadre-coin ${p}`} onPointerDown={(e) => debut(e, p)} />
+            ))}
+          </div>
+        </div>
+      )}
+      <div className="bloc">
+        <div className="etq-qte">
+          <span className="lab">Redresser : {fin > 0 ? '+' : ''}{String(fin).replace('.', ',')}°</span>
+          <div className="etq-pas">
+            <button type="button" className="btn" onClick={() => setQuart((a) => (a - 90) % 360)} aria-label="Tourner d’un quart de tour à gauche">
+              ↺
+            </button>
+            <button type="button" className="btn" onClick={() => setQuart((a) => (a + 90) % 360)} aria-label="Tourner d’un quart de tour à droite">
+              ↻
+            </button>
+          </div>
+        </div>
+        <input type="range" min={-20} max={20} step={0.5} value={fin} onChange={(e) => setFin(Number(e.target.value))} aria-label="Redresser la photo" className="etq-curseur" />
+        <button
+          type="button"
+          className="btn btn-rouge btn-plein"
+          disabled={!img || occupe}
+          onClick={async () => {
+            setOccupe(true);
+            try {
+              await onValider(rogner(img, angle, rect));
+            } catch (e) {
+              setErreur(String(e?.message || e));
+            } finally {
+              setOccupe(false);
+            }
+          }}
+        >
+          {occupe ? 'Un instant…' : valider}
+        </button>
+      </div>
+    </main>
+  );
+}
+
+// ------------------------------------------------------------------ Éditeur
+function Pas({ label, valeur, pas = 0.5, min = 0.5, max = 500, onChange, unite = 'mm' }) {
+  const v = Number(valeur) || 0;
+  return (
+    <div className="etq-champ-pas">
+      <span className="lab">{label}</span>
+      <div className="etq-pas">
+        <button type="button" className="btn" onClick={() => onChange(arrondi(Math.max(min, v - pas)))} aria-label={`${label} : moins`}>
+          −
+        </button>
+        <input
+          inputMode="decimal"
+          value={Number.isFinite(v) ? String(arrondi(v)).replace('.', ',') : ''}
+          onChange={(e) => {
+            const n = Number(e.target.value.replace(',', '.'));
+            if (Number.isFinite(n)) onChange(n);
+          }}
+          aria-label={label}
+        />
+        <button type="button" className="btn" onClick={() => onChange(arrondi(Math.min(max, v + pas)))} aria-label={`${label} : plus`}>
+          +
+        </button>
+      </div>
+      <small className="aide">{unite}</small>
+    </div>
+  );
+}
+
+function Editeur({ initial, opsDepart, onAnnuler, onEnregistrer }) {
+  const d = useDonnees();
+  const { _info, ...depart } = initial;
+  const [et, setEt] = useState(depart);
+  const [ops, setOps] = useState(opsDepart);
+  const [sel, setSel] = useState(null);
+  const [calque, setCalque] = useState(!!depart.photo_origine);
+  const [opacite, setOpacite] = useState(0.4);
+  const [info, setInfo] = useState(_info || '');
+  const [decoupe, setDecoupe] = useState(null); // { elId, source }
+  const [erreur, setErreur] = useState('');
+  const [occupe, setOccupe] = useState(false);
+  const [zoom, setZoom] = useState(1);
+  const svg = useRef(null);
+  const zoneRef = useRef(null);
+  const glisse = useRef(null);
+  const refScan = useRef(null);
+
+  const set = (c) => setEt((x) => ({ ...x, ...c }));
+  const el = (et.elements || []).find((x) => x.id === sel);
+  const majEl = (id, c) => setEt((x) => ({ ...x, elements: x.elements.map((y) => (y.id === id ? { ...y, ...c } : y)) }));
+  const W = Number(et.largeur_mm) || 90;
+  const H = Number(et.hauteur_mm) || 25;
+  const alertes = useMemo(() => avertissements(et), [et]);
+
+  function pointMm(e) {
+    const s = svg.current;
+    const p = s.createSVGPoint();
+    p.x = e.clientX;
+    p.y = e.clientY;
+    return p.matrixTransform(s.getScreenCTM().inverse());
+  }
+  function surElement(e, x) {
+    e.preventDefault();
+    setSel(x.id);
+    svg.current?.setPointerCapture?.(e.pointerId);
+    const p = pointMm(e);
+    glisse.current = { id: x.id, dx: p.x - x.x, dy: p.y - x.y, bouge: false };
+  }
+  // Appui sur le fond : déplace la vue quand on a zoomé, sinon désélectionne
+  function surFond(e) {
+    svg.current?.setPointerCapture?.(e.pointerId);
+    const z = zoneRef.current;
+    glisse.current = { vue: true, x: e.clientX, y: e.clientY, sl: z?.scrollLeft || 0, st: z?.scrollTop || 0, bouge: false };
+  }
+  function bouge(e) {
+    const g = glisse.current;
+    if (!g) return;
+    if (g.vue) {
+      if (Math.abs(e.clientX - g.x) + Math.abs(e.clientY - g.y) > 6) g.bouge = true;
+      if (zoneRef.current) {
+        zoneRef.current.scrollLeft = g.sl - (e.clientX - g.x);
+        zoneRef.current.scrollTop = g.st - (e.clientY - g.y);
+      }
+      return;
+    }
+    const p = pointMm(e);
+    g.bouge = true;
+    majEl(g.id, { x: arrondi(p.x - g.dx, 0.1), y: arrondi(p.y - g.dy, 0.1) });
+  }
+  const fin = () => {
+    const g = glisse.current;
+    if (g?.vue && !g.bouge) setSel(null);
+    glisse.current = null;
+  };
+
+  function ajouter(type) {
+    const n = nouvelElement(type, et);
+    setEt((x) => ({ ...x, elements: [...(x.elements || []), n] }));
+    setSel(n.id);
+    if (type === 'image') setDecoupe({ elId: n.id, source: et.photo_origine ? srcPhoto(et.photo_origine) : null });
+  }
+
+  async function enregistrer() {
+    if (!et.marque?.trim()) return setErreur('Choisis la marque.');
+    if (!(W > 0 && H > 0)) return setErreur('Mets la taille de l’étiquette.');
+    setOccupe(true);
+    try {
+      const propre = { ...et, marque: et.marque.trim(), largeur_mm: W, hauteur_mm: H, elements: (et.elements || []).map(({ aDecouper: _a, ...x }) => x) };
+      await onEnregistrer(propre, ops);
+    } finally {
+      setOccupe(false);
+    }
+  }
+
+  if (decoupe) {
+    const choisirPhoto = !decoupe.source;
+    if (choisirPhoto)
+      return (
+        <main className="etq">
+          <button type="button" className="lien-btn" onClick={() => setDecoupe(null)}>
+            ‹ Retour
+          </button>
+          <h2 className="etq-titre">Image du logo</h2>
+          <BoutonPhoto grand libelle="Prendre en photo le logo" onPhoto={(r) => setDecoupe((x) => ({ ...x, source: srcPhoto(r.chemin) }))} />
+        </main>
+      );
+    return (
+      <Recadreur
+        source={decoupe.source}
+        titre="Découpe le logo"
+        aide="Encadre juste le logo. Il sera passé en noir et blanc pour l’impression."
+        valider="Utiliser ce logo"
+        onAnnuler={() => setDecoupe(null)}
+        onValider={async (canvas) => {
+          const nb = noirEtBlanc(canvas).canvas;
+          const r = await d.preparerBlob(await canvasEnBlob(nb), 'png', 'image/png');
+          setOps((o) => [...o, r.op]);
+          setEt((x) => ({
+            ...x,
+            elements: x.elements.map((y) => (y.id === decoupe.elId ? { ...y, chemin: r.chemin, h: arrondi((y.l * nb.height) / nb.width) } : y))
+          }));
+          setDecoupe(null);
+        }}
+      />
+    );
+  }
+
+  return (
+    <main className="etq">
+      <button type="button" className="lien-btn" onClick={() => window.confirm('Quitter sans enregistrer ?') && onAnnuler()}>
+        ‹ Annuler
+      </button>
+      <h2 className="etq-titre">{et.id ? 'Modifier l’étiquette' : 'Nouvelle étiquette'}</h2>
+      {info && (
+        <div className="bandeau ok" onClick={() => setInfo('')}>
+          {info}
+        </div>
+      )}
+
+      <div className="etq-zone" ref={zoneRef} onPointerMove={bouge} onPointerUp={fin} onPointerCancel={fin}>
+        <div className="etq-zone-int" style={{ width: `${zoom * 100}%` }}>
+        <DessinEtiquette
+          ref={svg}
+          et={et}
+          className="etq-edition"
+          calque={calque && et.photo_origine ? srcPhoto(et.photo_origine) : null}
+          opaciteCalque={opacite}
+          selection={sel}
+          onFond={surFond}
+          onElementDown={surElement}
+        />
+        </div>
+      </div>
+      <div className="etq-zoom" role="group" aria-label="Zoom">
+        {[1, 2, 3].map((z) => (
+          <button key={z} type="button" className={zoom === z ? 'puce on' : 'puce'} onClick={() => setZoom(z)}>
+            {z === 1 ? 'Taille écran' : `Zoom ×${z}`}
+          </button>
+        ))}
+      </div>
+      <div className="aide" style={{ textAlign: 'center' }}>
+        Touche un élément pour le choisir, fais-le glisser pour le déplacer.{zoom > 1 ? ' Glisse sur le fond pour te déplacer.' : ''} Taille : {W} × {H} mm
+      </div>
+
+      {et.photo_origine && (
+        <div className="etq-ligne">
+          <span>Photo en transparence</span>
+          <Interrupteur actif={calque} onChange={setCalque} label="Photo en transparence" />
+          {calque && <input type="range" min={0.1} max={0.9} step={0.05} value={opacite} onChange={(e) => setOpacite(Number(e.target.value))} aria-label="Transparence de la photo" className="etq-curseur" />}
+        </div>
+      )}
+
+      <div className="etq-ajouts" role="group" aria-label="Ajouter un élément">
+        <button type="button" className="puce" onClick={() => ajouter('texte')}>
+          + Texte
+        </button>
+        <button type="button" className="puce" onClick={() => ajouter('datamatrix')}>
+          + Code carré
+        </button>
+        <button type="button" className="puce" onClick={() => ajouter('image')}>
+          + Logo
+        </button>
+        <button type="button" className="puce" onClick={() => ajouter('emark')}>
+          + Homologation Ⓔ
+        </button>
+        <button type="button" className="puce" onClick={() => ajouter('cadre')}>
+          + Cadre
+        </button>
+      </div>
+
+      {el ? (
+        <div className="bloc etq-panneau">
+          <h4>
+            {LIBELLES_ELEMENT[el.type]}
+            <button type="button" className="lien-btn" style={{ marginLeft: 'auto', padding: 0 }} onClick={() => setSel(null)}>
+              Fermer
+            </button>
+          </h4>
+
+          {el.type === 'texte' && (
+            <>
+              <Champ label="Texte">
+                <input value={el.texte} onChange={(e) => majEl(el.id, { texte: e.target.value })} />
+              </Champ>
+              <div className="etq-symboles">
+                {['←', '→', '↑', '↓', '°', '±', '×'].map((s) => (
+                  <button key={s} type="button" className="puce" onClick={() => majEl(el.id, { texte: `${el.texte}${s}` })}>
+                    {s}
+                  </button>
+                ))}
+              </div>
+              <Pas label="Taille du texte" valeur={el.t} pas={0.2} min={0.8} max={20} onChange={(v) => majEl(el.id, { t: v })} />
+              <div className="etq-ligne">
+                <span>Gras</span>
+                <Interrupteur actif={!!el.gras} onChange={(v) => majEl(el.id, { gras: v })} label="Gras" />
+                <span>Barré</span>
+                <Interrupteur actif={!!el.barre} onChange={(v) => majEl(el.id, { barre: v })} label="Barré" />
+              </div>
+            </>
+          )}
+
+          {el.type === 'datamatrix' && (
+            <>
+              <Champ label="Contenu du code" aide={el.contenu ? 'Le code est recréé à l’identique à partir de ce contenu.' : 'Vide : lis le code sur une photo, ou tape son contenu.'}>
+                <textarea value={el.contenu} onChange={(e) => majEl(el.id, { contenu: e.target.value })} style={{ minHeight: 60, fontFamily: 'var(--mono)' }} />
+              </Champ>
+              <button type="button" className="btn" onClick={() => refScan.current?.click()}>
+                📷 Lire ce code sur une photo
+              </button>
+              <input
+                ref={refScan}
+                type="file"
+                accept="image/*"
+                capture="environment"
+                hidden
+                onChange={async (e) => {
+                  const f = e.target.files?.[0];
+                  e.target.value = '';
+                  if (!f) return;
+                  const i = await chargerImage(URL.createObjectURL(f));
+                  const codes = await lireCodesCarres(tourner(i, 0, 2400));
+                  if (!codes.length) return setInfo('Aucun code carré lisible sur cette photo. Prends-le de plus près, bien net et sans reflet.');
+                  majEl(el.id, { contenu: codes[0].texte });
+                  setInfo(codes.length > 1 ? `${codes.length} codes trouvés : le premier a été mis. Change-le si ce n’est pas le bon.` : 'Code lu ✓');
+                }}
+              />
+              <Pas label="Largeur du code" valeur={el.l} pas={0.5} min={2} max={60} onChange={(v) => majEl(el.id, { l: v })} />
+              <div className="etq-ligne">
+                <span>Code rectangulaire</span>
+                <Interrupteur actif={!!el.rect} onChange={(v) => majEl(el.id, { rect: v })} label="Code rectangulaire" />
+              </div>
+            </>
+          )}
+
+          {el.type === 'emark' && (
+            <>
+              <Champ label="Chiffre du pays (à côté du E)" aide="ex. 9 = Espagne, 1 = Allemagne, 2 = France">
+                <input inputMode="numeric" value={el.num} onChange={(e) => majEl(el.id, { num: e.target.value.replace(/[^\dA-Za-z]/g, '').slice(0, 3) })} />
+              </Champ>
+              <Pas label="Diamètre" valeur={el.d} pas={0.5} min={2} max={30} onChange={(v) => majEl(el.id, { d: v })} />
+            </>
+          )}
+
+          {el.type === 'image' && (
+            <>
+              <div className="etq-actions">
+                {et.photo_origine && (
+                  <button type="button" className="btn" onClick={() => setDecoupe({ elId: el.id, source: srcPhoto(et.photo_origine) })}>
+                    Découper dans la photo de l’étiquette
+                  </button>
+                )}
+                <button type="button" className="btn" onClick={() => setDecoupe({ elId: el.id, source: null })}>
+                  Nouvelle photo du logo
+                </button>
+              </div>
+              <div className="deux">
+                <Pas
+                  label="Largeur"
+                  valeur={el.l}
+                  min={1}
+                  max={100}
+                  onChange={(v) => majEl(el.id, { l: v, h: el.l > 0 ? arrondi((el.h * v) / el.l) : el.h })}
+                />
+                <Pas
+                  label="Hauteur"
+                  valeur={el.h}
+                  min={1}
+                  max={100}
+                  onChange={(v) => majEl(el.id, { h: v, l: el.h > 0 ? arrondi((el.l * v) / el.h) : el.l })}
+                />
+              </div>
+            </>
+          )}
+
+          {el.type === 'cadre' && (
+            <div className="deux">
+              <Pas label="Largeur" valeur={el.l} min={1} max={500} onChange={(v) => majEl(el.id, { l: v })} />
+              <Pas label="Hauteur" valeur={el.h} min={1} max={500} onChange={(v) => majEl(el.id, { h: v })} />
+              <Pas label="Arrondi des coins" valeur={el.r} pas={0.5} min={0} max={20} onChange={(v) => majEl(el.id, { r: v })} />
+              <Pas label="Épaisseur" valeur={el.ep} pas={0.1} min={0.1} max={3} onChange={(v) => majEl(el.id, { ep: v })} />
+            </div>
+          )}
+
+          <div className="lab">Position</div>
+          <div className="etq-fleches">
+            <span />
+            <button type="button" className="btn" onClick={() => majEl(el.id, { y: arrondi(el.y - 0.2) })} aria-label="Monter">
+              ▲
+            </button>
+            <span />
+            <button type="button" className="btn" onClick={() => majEl(el.id, { x: arrondi(el.x - 0.2) })} aria-label="À gauche">
+              ◀
+            </button>
+            <span className="aide" style={{ textAlign: 'center' }}>
+              0,2 mm
+            </span>
+            <button type="button" className="btn" onClick={() => majEl(el.id, { x: arrondi(el.x + 0.2) })} aria-label="À droite">
+              ▶
+            </button>
+            <span />
+            <button type="button" className="btn" onClick={() => majEl(el.id, { y: arrondi(el.y + 0.2) })} aria-label="Descendre">
+              ▼
+            </button>
+            <span />
+          </div>
+          <div className="deux">
+            <Pas label="Depuis la gauche" valeur={el.x} pas={0.5} min={-50} max={500} onChange={(v) => majEl(el.id, { x: v })} />
+            <Pas label="Depuis le haut" valeur={el.y} pas={0.5} min={-50} max={500} onChange={(v) => majEl(el.id, { y: v })} />
+          </div>
+          <div className="etq-actions">
+            <button
+              type="button"
+              className="btn"
+              onClick={() => {
+                const b = boiteElement(el);
+                const n = { ...el, id: uid(), y: arrondi(el.y + Math.min(b.h + 0.5, 4)) };
+                setEt((x) => ({ ...x, elements: [...x.elements, n] }));
+                setSel(n.id);
+              }}
+            >
+              Dupliquer
+            </button>
+            <button
+              type="button"
+              className="btn btn-danger"
+              onClick={() => {
+                setEt((x) => ({ ...x, elements: x.elements.filter((y) => y.id !== el.id) }));
+                setSel(null);
+              }}
+            >
+              Retirer
+            </button>
+          </div>
+        </div>
+      ) : (
+        <div className="liste etq-elements">
+          {(et.elements || []).map((x) => (
+            <button key={x.id} type="button" className="carte" onClick={() => setSel(x.id)}>
+              <div className="corps">
+                <div className="lab">{LIBELLES_ELEMENT[x.type]}</div>
+                <div className="val" style={{ fontWeight: 500 }}>
+                  {x.type === 'texte'
+                    ? x.texte || '—'
+                    : x.type === 'datamatrix'
+                      ? x.contenu
+                        ? x.contenu.slice(0, 40)
+                        : '⚠️ contenu à remplir'
+                      : x.type === 'emark'
+                        ? `E${x.num || '?'}`
+                        : x.type === 'image'
+                          ? x.chemin
+                            ? 'Image prête'
+                            : '⚠️ image à découper'
+                          : `${x.l} × ${x.h} mm`}
+                </div>
+              </div>
+            </button>
+          ))}
+        </div>
+      )}
+
+      <div className="bloc">
+        <h4>Taille de l’étiquette</h4>
+        <div className="deux">
+          <Pas label="Largeur" valeur={et.largeur_mm} pas={0.5} min={5} max={300} onChange={(v) => set({ largeur_mm: v })} />
+          <Pas label="Hauteur" valeur={et.hauteur_mm} pas={0.5} min={5} max={300} onChange={(v) => set({ hauteur_mm: v })} />
+        </div>
+        <div className="aide">Rouleau Brother DK-22211 : 29 mm de large. Pour une étiquette plus haute, prends le rouleau de 62 mm (DK-22212).</div>
+      </div>
+
+      <div className="bloc">
+        <h4>Le phare</h4>
+        <InfosPhare et={et} set={set} />
+        <Champ label="Note (pour l’équipe)">
+          <input value={et.note || ''} onChange={(e) => set({ note: e.target.value })} placeholder="ex. même étiquette pour la version sans AFS" />
+        </Champ>
+      </div>
+
+      {alertes.length > 0 && (
+        <div className="bandeau attention">
+          {alertes.map((a) => (
+            <div key={a}>⚠️ {a}</div>
+          ))}
+        </div>
+      )}
+      {erreur && <div className="bandeau erreur">{erreur}</div>}
+      <div className="etq-pied">
+        <button type="button" className="btn btn-rouge btn-plein" onClick={enregistrer} disabled={occupe}>
+          {occupe ? 'Enregistrement…' : 'Enregistrer l’étiquette'}
+        </button>
+      </div>
+    </main>
+  );
+}

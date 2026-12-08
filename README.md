@@ -7,6 +7,7 @@ Appli mobile (icône sur l'écran d'accueil, marche hors connexion) pour :
 - les **ruptures** et **meilleures ventes**, lues sur Shopify **en lecture seule**, avec le pays de vente et les ventes au comptoir ;
 - le **dropshipping** (saisi par le vendeur, traité par le collègue en Chine) ;
 - les **phares non compatibles** et les **retours client** ;
+- les **étiquettes** des phares d'origine réparés : on tape le modèle ou la référence, l'étiquette sort à la bonne taille et part à l'imprimante Brother (menu Partager › Imprimer). Création depuis une photo de l'ancienne étiquette : les codes carrés sont lus dans le téléphone, les textes par Claude (même clé que les cartes de visite) ;
 - 3 accès : administrateur, vendeur, collègue Chine. C'est l'administrateur qui choisit ce que les vendeurs voient.
 
 L'appli ne modifie jamais rien dans Shopify.

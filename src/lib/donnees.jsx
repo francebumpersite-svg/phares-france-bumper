@@ -24,7 +24,8 @@ const VIDE = {
   equipe: [],
   fournisseurs: [],
   peintures: [],
-  ventesPhares: []
+  ventesPhares: [],
+  etiquettes: []
 };
 
 // Historique des ventes de phares (peut dépasser 1000 lignes : lu par morceaux)
@@ -144,6 +145,14 @@ export function DonneesProvider({ session, children }) {
         r.shopify = q[5].data;
         r.comptoir = Object.fromEntries((q[6].data || []).map((c) => [c.shopify_product_id, Number(c.nb)]));
         r.peintures = q[7].data || [];
+        try {
+          const { data, error } = await supabase.from('etiquettes').select('*').order('marque').order('modele').limit(10000);
+          if (error) throw error;
+          r.etiquettes = data || [];
+        } catch (e) {
+          if (estErreurReseau(e)) throw e;
+          r.etiquettes = []; // table pas encore créée : le reste de l'appli marche quand même
+        }
         try {
           r.ventesPhares = await lireVentesPhares();
         } catch (e) {
@@ -272,6 +281,14 @@ export function DonneesProvider({ session, children }) {
       return { chemin, type: 'pdf', nom: fichier.name || 'Catalogue.pdf', op: { k: 'photo', chemin, contentType: 'application/pdf' } };
     }
 
+    // Image déjà prête (ex. logo recadré en PNG) : gardée dans le téléphone, envoyée dès que possible
+    async function preparerBlob(blob, ext = 'png', type = 'image/png') {
+      const chemin = `etiquettes/${new Date().toISOString().slice(0, 7)}/${uid()}.${ext}`;
+      await set(`photo:${chemin}`, blob);
+      photosLocales.set(chemin, URL.createObjectURL(blob));
+      return { chemin, op: { k: 'photo', chemin, contentType: type } };
+    }
+
     const listeMaj = (liste, ligne, cle = 'id') => {
       const i = liste.findIndex((x) => x[cle] === ligne[cle]);
       if (i < 0) return [ligne, ...liste];
@@ -283,6 +300,33 @@ export function DonneesProvider({ session, children }) {
     return {
       preparerPhoto,
       preparerFichier,
+      preparerBlob,
+
+      async enregistrerEtiquette(e, opsImages = []) {
+        const nouveau = !e.id;
+        const maintenant = new Date().toISOString();
+        const ligne = {
+          ...e,
+          id: e.id || uid(),
+          updated_at: maintenant,
+          ...(nouveau ? { created_at: maintenant, cree_par: userId } : {})
+        };
+        modifierLocal((x) => ({ ...x, etiquettes: listeMaj(x.etiquettes || [], ligne) }));
+        if (nouveau) {
+          await ajouterOps([...opsImages, { k: 'insert', table: 'etiquettes', ligne }]);
+        } else {
+          const { id, ...champs } = ligne;
+          delete champs.created_at;
+          delete champs.cree_par;
+          await ajouterOps([...opsImages, { k: 'update', table: 'etiquettes', id, champs }]);
+        }
+        return ligne;
+      },
+
+      async supprimerEtiquette(id) {
+        modifierLocal((x) => ({ ...x, etiquettes: (x.etiquettes || []).filter((e) => e.id !== id) }));
+        await ajouterOps([{ k: 'delete', table: 'etiquettes', id }]);
+      },
 
       async enregistrerFournisseur(f, opsFichiers = []) {
         const nouveau = !f.id;
@@ -483,6 +527,10 @@ async function prechargerPhotos(r) {
   for (const x of [...r.ventes, ...r.dropship, ...r.retours, ...r.chine, ...(r.peintures || [])]) if (x.photo) urls.push(urlPhoto(x.photo));
   for (const x of r.peintures || []) if (x.image) urls.push(x.image);
   for (const s of r.shopify) if (s.image) urls.push(s.image);
+  for (const e of r.etiquettes || []) {
+    if (e.photo_origine) urls.push(urlPhoto(e.photo_origine));
+    for (const el of e.elements || []) if (el.chemin) urls.push(urlPhoto(el.chemin));
+  }
   for (const f of r.fournisseurs || []) for (const c of [...(f.photos || []), ...(f.wechat_qr ? [f.wechat_qr] : []), ...(f.catalogue_qr ? [f.catalogue_qr] : []), ...(f.catalogue || []).map((x) => x.chemin)]) urls.push(urlPhoto(c));
   const aFaire = urls.filter((u) => u && !dejaPrecharge.has(u));
   for (const u of aFaire) {

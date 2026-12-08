@@ -1,0 +1,78 @@
+// Lecture de la photo d'une étiquette de phare avec Claude : renvoie les textes, les codes carrés,
+// la marque d'homologation (E dans un cercle) et le logo, avec leur place sur l'étiquette.
+// Rien n'est enregistré ici : l'appli crée le brouillon, la personne vérifie puis enregistre.
+import { admin, appelant, cors, json } from "../_shared/commun.ts";
+
+const MODELES = [Deno.env.get("ETIQUETTE_MODELE"), "claude-sonnet-5-5", "claude-haiku-5-5"].filter(Boolean) as string[];
+
+const CONSIGNE = `Cette photo montre UNE étiquette collée sur un phare de voiture (déjà recadrée sur l'étiquette).
+Repère chaque élément imprimé et sa place. Les positions sont des fractions de la largeur et de la hauteur
+de la photo (0 = bord gauche/haut, 1 = bord droit/bas) : x et y = coin haut-gauche, l = largeur, h = hauteur.
+Réponds UNIQUEMENT avec un objet JSON (sans texte autour, sans balises) :
+{
+  "marque": "marque du véhicule si on la reconnaît (logo ou référence), sinon null",
+  "reference": "référence principale du phare telle qu'écrite (ex. A117 906 99 00, 7 182 150-01, 5G0 941 006), sinon null",
+  "cote": "gauche, droit ou null (links/left/L = gauche, rechts/right/R = droit)",
+  "elements": [
+    { "type": "texte", "texte": "texte exact d'UNE ligne, recopié sans rien corriger", "x": 0, "y": 0, "l": 0, "h": 0, "gras": false, "barre": false },
+    { "type": "datamatrix", "x": 0, "y": 0, "l": 0, "h": 0 },
+    { "type": "emark", "num": "chiffre écrit à côté du E dans le cercle", "x": 0, "y": 0, "l": 0, "h": 0 },
+    { "type": "logo", "x": 0, "y": 0, "l": 0, "h": 0 }
+  ]
+}
+Règles :
+- Un élément "texte" par ligne ou par groupe de mots bien séparé. h = hauteur des lettres majuscules de la ligne.
+- "barre": true si le texte est barré à la main ou imprimé barré.
+- Les flèches s'écrivent avec ← → ↑ ↓.
+- "datamatrix" pour chaque code carré (petits carrés noirs et blancs), "logo" pour un logo de marque.
+- N'invente rien : si un texte est illisible, ne le mets pas.`;
+
+Deno.serve(async (req) => {
+  if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
+  const sb = admin();
+  const moi = await appelant(req, sb);
+  if (!moi) return json({ erreur: "Connecte-toi d'abord." }, 401);
+  if (!["admin", "vendeur"].includes(moi.role)) return json({ erreur: "Accès non autorisé." }, 403);
+
+  let cle = Deno.env.get("ANTHROPIC_API_KEY");
+  if (!cle) {
+    const { data: conf } = await sb.from("config_interne").select("anthropic_api_key").eq("id", 1).maybeSingle();
+    cle = conf?.anthropic_api_key || undefined;
+  }
+  if (!cle) return json({ erreur: "CLE_MANQUANTE" }, 400);
+
+  const corps = await req.json().catch(() => ({}));
+  const image = corps.image as { b64?: string; type?: string } | undefined;
+  if (!image?.b64) return json({ erreur: "Aucune photo reçue." }, 400);
+
+  const contenu = [
+    { type: "image", source: { type: "base64", media_type: image.type || "image/jpeg", data: String(image.b64) } },
+    { type: "text", text: CONSIGNE },
+  ];
+
+  let dernier = "";
+  for (const modele of MODELES) {
+    const r = await fetch("https://api.anthropic.com/v1/messages", {
+      method: "POST",
+      headers: { "x-api-key": cle, "anthropic-version": "2023-06-01", "content-type": "application/json" },
+      body: JSON.stringify({ model: modele, max_tokens: 3000, messages: [{ role: "user", content: contenu }] }),
+    });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) {
+      dernier = d?.error?.message || `Erreur ${r.status}`;
+      if (r.status === 401) return json({ erreur: "CLE_INVALIDE" }, 400);
+      if (r.status === 404 || /model/i.test(dernier)) continue; // modèle indisponible : on essaie le suivant
+      return json({ erreur: dernier }, 400);
+    }
+    const texte = (d.content || []).map((c: { text?: string }) => c.text || "").join("").trim();
+    const m = texte.match(/\{[\s\S]*\}/);
+    if (!m) return json({ erreur: "Étiquette illisible, reprends une photo plus nette." }, 400);
+    try {
+      const res = JSON.parse(m[0]);
+      return json({ ok: true, resultat: res, modele });
+    } catch {
+      return json({ erreur: "Étiquette illisible, reprends une photo plus nette." }, 400);
+    }
+  }
+  return json({ erreur: dernier || "Lecture impossible pour le moment." }, 400);
+});

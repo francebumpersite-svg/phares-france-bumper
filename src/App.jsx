@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { Suspense, lazy, useEffect, useMemo, useState } from 'react';
 import { appelFonction, configOk, supabase } from './lib/supabase.js';
 import { DonneesProvider, useDonnees } from './lib/donnees.jsx';
 import { dateHeure } from './lib/outils.js';
@@ -16,6 +16,8 @@ import Acomptes from './ecrans/Acomptes.jsx';
 import VenteVendeur from './ecrans/VenteVendeur.jsx';
 import Reglages from './ecrans/Reglages.jsx';
 import Homologation from './ecrans/Homologation.jsx';
+// Chargé seulement à l'ouverture de l'onglet (codes carrés : bibliothèque lourde)
+const Etiquettes = lazy(() => import('./ecrans/Etiquettes.jsx'));
 import PartageRecu, { lirePartage } from './composants/PartageRecu.jsx';
 import { Convertisseur, PastilleTaux } from './composants/Convertisseur.jsx';
 
@@ -86,6 +88,8 @@ function Coque() {
     if (patron) ajouter({ id: 'acomptes', label: 'Acomptes' });
     // Homologation phares : pour tout le monde (aussi Moussa)
     if (base.length) ajouter({ id: 'homologation', label: 'Homologation phares' });
+    // Étiquettes de phares : administrateur, vendeurs, lecture seule (pas le collègue en Chine)
+    if (['admin', 'vendeur', 'lecteur'].includes(role)) ajouter({ id: 'etiquettes', label: 'Étiquettes' });
     return base;
   }, [role, reglages, acces, patron]);
 
@@ -259,6 +263,11 @@ function Coque() {
       {actif === 'retours' && <Retours />}
       {actif === 'acomptes' && patron && <Acomptes />}
       {actif === 'homologation' && <Homologation />}
+      {actif === 'etiquettes' && (
+        <Suspense fallback={<p style={{ padding: 16 }}>Chargement…</p>}>
+          <Etiquettes />
+        </Suspense>
+      )}
       {actif === 'reglages' && <Reglages />}
 
       {menu && (
