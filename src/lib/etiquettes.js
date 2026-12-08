@@ -633,3 +633,151 @@ export function logoNet(source, seuil = null, lisser = true) {
   }
   return noirEtBlanc(c, seuil);
 }
+
+// --- Cadrage automatique : trouve les 4 coins de l'étiquette (zone claire) sur la photo ---
+// Renvoie [{x,y} ×4] en fractions (haut-gauche, haut-droit, bas-droit, bas-gauche), ou null si pas trouvé.
+export function detecterEtiquette(source) {
+  const max = 360;
+  const k = Math.min(1, max / Math.max(source.width, source.height));
+  const W = Math.max(8, Math.round(source.width * k));
+  const H = Math.max(8, Math.round(source.height * k));
+  const c = document.createElement('canvas');
+  c.width = W;
+  c.height = H;
+  const ctx = c.getContext('2d', { willReadFrequently: true });
+  ctx.drawImage(source, 0, 0, W, H);
+  const d = ctx.getImageData(0, 0, W, H).data;
+  // Gris + léger flou (3 × 3)
+  const g0 = new Float32Array(W * H);
+  for (let i = 0; i < W * H; i++) g0[i] = 0.299 * d[i * 4] + 0.587 * d[i * 4 + 1] + 0.114 * d[i * 4 + 2];
+  const g = new Float32Array(W * H);
+  for (let y = 0; y < H; y++)
+    for (let x = 0; x < W; x++) {
+      let s = 0;
+      let n = 0;
+      for (let dy = -1; dy <= 1; dy++)
+        for (let dx = -1; dx <= 1; dx++) {
+          const xx = x + dx;
+          const yy = y + dy;
+          if (xx >= 0 && yy >= 0 && xx < W && yy < H) {
+            s += g0[yy * W + xx];
+            n++;
+          }
+        }
+      g[y * W + x] = s / n;
+    }
+  // Seuil d'Otsu
+  const hist = new Array(256).fill(0);
+  for (let i = 0; i < W * H; i++) hist[Math.min(255, Math.round(g[i]))]++;
+  let somme = 0;
+  for (let i = 0; i < 256; i++) somme += i * hist[i];
+  let sB = 0;
+  let wB = 0;
+  let meilleurV = 0;
+  let otsu = 128;
+  for (let i = 0; i < 256; i++) {
+    wB += hist[i];
+    if (!wB) continue;
+    const wF = W * H - wB;
+    if (!wF) break;
+    sB += i * hist[i];
+    const v = wB * wF * (sB / wB - (somme - sB) / wF) ** 2;
+    if (v > meilleurV) {
+      meilleurV = v;
+      otsu = i;
+    }
+  }
+
+  // Masque clair rongé de r pixels : coupe les liaisons fines entre l'étiquette et un fond clair
+  const ronger = (m, r) => {
+    if (!r) return m;
+    const t = new Uint8Array(W * H);
+    for (let y = 0; y < H; y++)
+      for (let x = 0; x < W; x++) {
+        let ok = 1;
+        for (let dx = -r; dx <= r && ok; dx++) {
+          const xx = x + dx;
+          if (xx < 0 || xx >= W || !m[y * W + xx]) ok = 0;
+        }
+        t[y * W + x] = ok;
+      }
+    const o = new Uint8Array(W * H);
+    for (let y = 0; y < H; y++)
+      for (let x = 0; x < W; x++) {
+        let ok = 1;
+        for (let dy = -r; dy <= r && ok; dy++) {
+          const yy = y + dy;
+          if (yy < 0 || yy >= H || !t[yy * W + x]) ok = 0;
+        }
+        o[y * W + x] = ok;
+      }
+    return o;
+  };
+
+  let meilleur = null;
+  for (const seuil of [otsu, otsu - 25, otsu + 25, otsu - 50]) {
+    const base = new Uint8Array(W * H);
+    for (let i = 0; i < W * H; i++) base[i] = g[i] > seuil ? 1 : 0;
+    for (const r of [0, 2, 4]) {
+      const m = ronger(base, r);
+      const vu = new Uint8Array(W * H);
+      const pile = new Int32Array(W * H);
+      for (let p0 = 0; p0 < W * H; p0++) {
+        if (vu[p0] || !m[p0]) continue;
+        let haut = 0;
+        pile[haut++] = p0;
+        vu[p0] = 1;
+        let aire = 0;
+        let bord = 0;
+        let tl = null;
+        let tr = null;
+        let br = null;
+        let bl = null;
+        while (haut) {
+          const p = pile[--haut];
+          const x = p % W;
+          const y = (p - x) / W;
+          aire++;
+          if (x <= r || y <= r || x >= W - 1 - r || y >= H - 1 - r) bord++;
+          if (!tl || x + y < tl[0] + tl[1]) tl = [x, y];
+          if (!br || x + y > br[0] + br[1]) br = [x, y];
+          if (!tr || x - y > tr[0] - tr[1]) tr = [x, y];
+          if (!bl || x - y < bl[0] - bl[1]) bl = [x, y];
+          if (x > 0 && !vu[p - 1] && m[p - 1]) (vu[p - 1] = 1), (pile[haut++] = p - 1);
+          if (x < W - 1 && !vu[p + 1] && m[p + 1]) (vu[p + 1] = 1), (pile[haut++] = p + 1);
+          if (y > 0 && !vu[p - W] && m[p - W]) (vu[p - W] = 1), (pile[haut++] = p - W);
+          if (y < H - 1 && !vu[p + W] && m[p + W]) (vu[p + W] = 1), (pile[haut++] = p + W);
+        }
+        if (aire < W * H * 0.03) continue;
+        // On redonne les r pixels rongés aux coins
+        const pts = [
+          [tl[0] - r, tl[1] - r],
+          [tr[0] + r, tr[1] - r],
+          [br[0] + r, br[1] + r],
+          [bl[0] - r, bl[1] + r]
+        ];
+        let surf = 0;
+        for (let i = 0; i < 4; i++) {
+          const [x1, y1] = pts[i];
+          const [x2, y2] = pts[(i + 1) % 4];
+          surf += x1 * y2 - x2 * y1;
+        }
+        surf = Math.abs(surf) / 2;
+        if (surf < W * H * 0.04 || surf > W * H * 0.97) continue;
+        const plein = aire / surf;
+        if (plein < 0.4 || plein > 1.3) continue;
+        const touche = bord / Math.max(1, 2 * (W + H));
+        const score = surf * Math.min(1, plein / 0.75) * (touche > 0.03 ? 0.02 : touche > 0.005 ? 0.4 : 1);
+        if (!meilleur || score > meilleur.score) meilleur = { score, pts };
+      }
+    }
+  }
+  if (!meilleur) return null;
+  // Un peu de marge vers l'extérieur (coins arrondis de l'étiquette)
+  const cx = meilleur.pts.reduce((s, p) => s + p[0], 0) / 4;
+  const cy = meilleur.pts.reduce((s, p) => s + p[1], 0) / 4;
+  return meilleur.pts.map(([x, y]) => ({
+    x: Math.max(0, Math.min(1, (cx + (x + 0.5 - cx) * 1.02) / W)),
+    y: Math.max(0, Math.min(1, (cy + (y + 0.5 - cy) * 1.03) / H))
+  }));
+}

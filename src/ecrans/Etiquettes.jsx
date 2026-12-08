@@ -17,6 +17,7 @@ import {
   boiteElement,
   canvasEnBase64,
   canvasEnBlob,
+  detecterEtiquette,
   chargerImage,
   correspond,
   elementsDepuisLecture,
@@ -437,6 +438,7 @@ function Creation({ onAnnuler, onPret }) {
       <Recadreur
         source={fichier}
         titre="Recadre l’étiquette"
+        auto
         aide="Place les 4 points sur les 4 coins de l’étiquette."
         onAnnuler={() => setEtape('source')}
         onValider={async (canvas) => {
@@ -574,12 +576,14 @@ const COINS_DEPART = [
   { x: 0.1, y: 0.7 }
 ];
 
-function Recadreur({ source, titre, aide, onValider, onAnnuler, valider = 'Valider' }) {
+function Recadreur({ source, titre, aide, onValider, onAnnuler, valider = 'Valider', auto = false }) {
   const [img, setImg] = useState(null);
   const [quart, setQuart] = useState(0);
   const [apercu, setApercu] = useState(null); // { url, l, h }
   const [coins, setCoins] = useState(COINS_DEPART);
   const [actif, setActif] = useState(null);
+  const [detection, setDetection] = useState(null); // 'ok' | 'rate' | null
+  const apercuCanvas = useRef(null);
   const [occupe, setOccupe] = useState(false);
   const [erreur, setErreur] = useState('');
   const zone = useRef(null);
@@ -597,9 +601,24 @@ function Recadreur({ source, titre, aide, onValider, onAnnuler, valider = 'Valid
   useEffect(() => {
     if (!img) return;
     const c = tourner(img, quart, 1100);
+    apercuCanvas.current = c;
     setApercu({ url: c.toDataURL('image/jpeg', 0.85), l: c.width, h: c.height });
     setCoins(COINS_DEPART);
+    if (auto) cadrageAuto(c);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [img, quart]);
+
+  function cadrageAuto(c = apercuCanvas.current) {
+    if (!c) return;
+    let trouve = null;
+    try {
+      trouve = detecterEtiquette(c);
+    } catch {
+      trouve = null;
+    }
+    if (trouve) setCoins(trouve);
+    setDetection(trouve ? 'ok' : 'rate');
+  }
 
   function debut(e, i) {
     e.preventDefault();
@@ -614,6 +633,7 @@ function Recadreur({ source, titre, aide, onValider, onAnnuler, valider = 'Valid
     const z = zone.current.getBoundingClientRect();
     const x = Math.max(0, Math.min(1, g.depart.x + (e.clientX - g.x) / z.width));
     const y = Math.max(0, Math.min(1, g.depart.y + (e.clientY - g.y) / z.height));
+    setDetection(null);
     setCoins((cs) => cs.map((c, j) => (j === g.i ? { x, y } : c)));
   }
   const lacher = () => {
@@ -632,6 +652,8 @@ function Recadreur({ source, titre, aide, onValider, onAnnuler, valider = 'Valid
       <h2 className="etq-titre">{titre}</h2>
       {aide && <div className="aide">{aide}</div>}
       {erreur && <div className="bandeau erreur">{erreur}</div>}
+      {detection === 'ok' && <div className="bandeau ok">Étiquette trouvée toute seule ✓ Vérifie les 4 coins (corrige un point si besoin), puis valide.</div>}
+      {detection === 'rate' && <div className="bandeau attention">Je n’ai pas trouvé l’étiquette toute seule : place les 4 points à la main sur ses coins.</div>}
       {!apercu ? (
         <div className="etq-attente">Ouverture de la photo…</div>
       ) : (
@@ -680,9 +702,23 @@ function Recadreur({ source, titre, aide, onValider, onAnnuler, valider = 'Valid
             </button>
           </div>
         </div>
-        <button type="button" className="lien-btn" onClick={() => setCoins(COINS_DEPART)}>
-          Remettre les points au départ
-        </button>
+        <div className="etq-actions">
+          {auto && (
+            <button type="button" className="btn" onClick={() => cadrageAuto()}>
+              ✨ Cadrage automatique
+            </button>
+          )}
+          <button
+            type="button"
+            className="btn"
+            onClick={() => {
+              setCoins(COINS_DEPART);
+              setDetection(null);
+            }}
+          >
+            Points au départ
+          </button>
+        </div>
         <button
           type="button"
           className="btn btn-rouge btn-plein"
