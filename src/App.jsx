@@ -90,7 +90,7 @@ function Coque() {
     // Homologation phares : pour tout le monde (aussi Moussa)
     if (base.length) ajouter({ id: 'homologation', label: 'Homologation phares' });
     // Étiquettes de phares : administrateur, vendeurs, lecture seule (pas le collègue en Chine)
-    if (['admin', 'vendeur', 'lecteur'].includes(role)) ajouter({ id: 'etiquettes', label: 'Étiquettes' });
+    if (['admin', 'vendeur', 'lecteur'].includes(role)) ajouter({ id: 'etiquettes', label: 'Étiquettes', classe: 'onglet-vert' });
     return base;
   }, [role, reglages, acces, patron]);
 
@@ -228,7 +228,7 @@ function Coque() {
         <div className="collant">
           <nav className="onglets" role="tablist" aria-label="Onglets">
             {onglets.map((o) => (
-              <button key={o.id} type="button" role="tab" className={o.vedette ? 'onglet onglet-vedette' : 'onglet'} aria-selected={actif === o.id} onClick={() => { setOnglet(o.id); window.scrollTo(0, 0); }}>
+              <button key={o.id} type="button" role="tab" className={['onglet', o.vedette ? 'onglet-vedette' : '', o.classe || ''].filter(Boolean).join(' ')} aria-selected={actif === o.id} onClick={() => { setOnglet(o.id); window.scrollTo(0, 0); }}>
                 {o.label}
                 {compte[o.id] > 0 && <span className="n">{compte[o.id]}</span>}
               </button>
