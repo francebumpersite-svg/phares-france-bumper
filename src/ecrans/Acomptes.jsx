@@ -5,7 +5,7 @@ import { useDonnees } from '../lib/donnees.jsx';
 import { supabase } from '../lib/supabase.js';
 import { changesEnCache, notreTaux, tauxEnCache } from '../lib/taux.js';
 import { Champ, Feuille, Segments, Vide } from '../composants/ui.jsx';
-import { refListe } from './Base.jsx';
+import { refListe } from '../lib/outils.js';
 
 // « Réf. FB-0003 · 198 phares (111 modèles) »
 const nbPhares = (l) => (l?.phares || []).reduce((t, x) => t + (Number(x.qte) || 0), 0);
@@ -256,13 +256,14 @@ function Barre({ part, solde }) {
 }
 
 // Création / modification d'une commande fournisseur (fournisseur, titre, montant total)
-function FicheCommande({ c, fournisseurs, onFermer, onEnregistre }) {
-  const [nom, setNom] = useState(c?.fournisseur_nom || '');
-  const [titre, setTitre] = useState(c?.titre || '');
-  const [rmb, setRmb] = useState(c?.total_rmb != null ? String(c.total_rmb) : '');
-  const [eur, setEur] = useState(c?.total_eur != null ? String(c.total_eur) : '');
-  const [note, setNote] = useState(c?.note || '');
-  const [listeId, setListeId] = useState(c?.liste_id || '');
+export function FicheCommande({ c, initial, fournisseurs, onFermer, onEnregistre }) {
+  const base = c || initial;
+  const [nom, setNom] = useState(base?.fournisseur_nom || '');
+  const [titre, setTitre] = useState(base?.titre || '');
+  const [rmb, setRmb] = useState(base?.total_rmb != null ? String(base.total_rmb) : '');
+  const [eur, setEur] = useState(base?.total_eur != null ? String(base.total_eur) : '');
+  const [note, setNote] = useState(base?.note || '');
+  const [listeId, setListeId] = useState(base?.liste_id || '');
   const [listes, setListes] = useState([]);
   const [occupe, setOccupe] = useState(false);
   const [erreur, setErreur] = useState('');

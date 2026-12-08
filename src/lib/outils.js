@@ -174,3 +174,6 @@ export function premierLien(texte) {
   const m = String(texte).match(/https?:\/\/[^\s<>"'，。）)]+/i) || String(texte).match(/\b(?:www\.)[^\s<>"'，。）)]+/i);
   return m ? m[0].replace(/[.,;!?]+$/, '') : null;
 }
+
+// Référence d'une liste envoyée : FB-0001
+export const refListe = (numero) => (numero ? `FB-${String(numero).padStart(4, '0')}` : '');

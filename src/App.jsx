@@ -94,7 +94,13 @@ function Coque() {
     if (window.location.hash === '#chiffre') setOnglet('chiffre');
     const surMessage = (e) => e.data?.type === 'ouvrir-onglet' && setOnglet(e.data.onglet);
     navigator.serviceWorker?.addEventListener('message', surMessage);
-    return () => navigator.serviceWorker?.removeEventListener('message', surMessage);
+    // Depuis l'appli elle-même (ex. « Créer l'acompte » dans Listes envoyées)
+    const surEvenement = (e) => e.detail && setOnglet(e.detail);
+    window.addEventListener('ouvrir-onglet', surEvenement);
+    return () => {
+      navigator.serviceWorker?.removeEventListener('message', surMessage);
+      window.removeEventListener('ouvrir-onglet', surEvenement);
+    };
   }, []);
 
   function ongletsDuRole() {

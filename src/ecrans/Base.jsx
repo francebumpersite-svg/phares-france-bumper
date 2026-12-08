@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { srcPhoto, useDonnees } from '../lib/donnees.jsx';
 import { supabase } from '../lib/supabase.js';
-import { libelleCote, margeMarche, niveauMarge, nombre, qte } from '../lib/outils.js';
+import { libelleCote, margeMarche, niveauMarge, nombre, qte, refListe } from '../lib/outils.js';
+import { FicheCommande } from './Acomptes.jsx';
 import { BarreFiltres, Champ, Feuille, Interrupteur, Segments, Vide, Vignette, useFiltres } from '../composants/ui.jsx';
 import FichePhare, { CartePhare } from './FichePhare.jsx';
 
@@ -477,6 +478,33 @@ function ListesEnvoyees({ listes, d, voitPrix, onFermer, onChange, onOuvrir, onS
   const prixTexte = (t) => `${nb(t.yuan, Number.isInteger(t.yuan) ? 0 : 2)} ¥ · ${nb(t.eur, 2)} €`;
 
   const l = ouverte ? listes.find((x) => x.id === ouverte) : null;
+  const patron = role === 'admin' && !!d.profil?.est_patron;
+  const [acomptes, setAcomptes] = useState(null); // commandes (onglet Acomptes) reliées à la liste ouverte
+  const [creer, setCreer] = useState(false);
+  useEffect(() => {
+    setAcomptes(null);
+    if (!patron || !ouverte) return;
+    supabase
+      .from('commandes_fournisseur')
+      .select('id, fournisseur_nom, titre')
+      .eq('liste_id', ouverte)
+      .then(({ data }) => setAcomptes(data || []));
+  }, [patron, ouverte]);
+  if (l && creer) {
+    const t = total(l);
+    return (
+      <FicheCommande
+        initial={{ liste_id: l.id, titre: `Commande Réf. ${refListe(l.numero)}`, total_rmb: t.yuan || null, total_eur: t.eur || null }}
+        fournisseurs={d.fournisseurs || []}
+        onFermer={() => setCreer(false)}
+        onEnregistre={() => {
+          setCreer(false);
+          onFermer();
+          window.dispatchEvent(new CustomEvent('ouvrir-onglet', { detail: 'acomptes' }));
+        }}
+      />
+    );
+  }
   if (l) {
     const items = l.phares || [];
     const presents = items.filter((x) => parId[x.id]);
@@ -530,6 +558,24 @@ function ListesEnvoyees({ listes, d, voitPrix, onFermer, onChange, onOuvrir, onS
           {l.avec_ref ? '' : ' · sans références'}
         </div>
         {voitPrix && <div className="aide" style={{ fontWeight: 700 }}>Total aux prix actuels : {prixTexte(total(l))}</div>}
+        {patron && acomptes && (
+          <div className="bloc" style={{ margin: '8px 0' }}>
+            {acomptes.length ? (
+              <>
+                <div className="aide" style={{ marginTop: 0 }}>
+                  Acompte déjà créé : {acomptes.map((a) => a.fournisseur_nom).join(', ')}
+                </div>
+                <button type="button" className="btn btn-plein" onClick={() => window.dispatchEvent(new CustomEvent('ouvrir-onglet', { detail: 'acomptes' }))}>
+                  Voir dans l’onglet Acomptes
+                </button>
+              </>
+            ) : (
+              <button type="button" className="btn btn-noir btn-plein" onClick={() => setCreer(true)}>
+                💰 Créer l’acompte pour cette liste
+              </button>
+            )}
+          </div>
+        )}
         {peutModifier && (
           <Champ label="Nom de la liste (fournisseur, commande…)">
             <input defaultValue={l.nom || ''} placeholder={`Liste du ${dateListe(l)}`} onBlur={(e) => renommer(e.target.value)} />
@@ -734,9 +780,6 @@ function BlocTotal({ t, selection }) {
 }
 
 // Liste pour le fournisseur : toutes les photos + texte (modèle, côté, réf., quantité). Ni prix, ni liens Google.
-// Référence d'une liste envoyée : FB-0001
-export const refListe = (numero) => (numero ? `FB-${String(numero).padStart(4, '0')}` : '');
-
 // Lignes « Total » (yuans et euros) d'une liste, pour le message et le PDF
 export function lignesTotal(t) {
   if (!t) return [];
