@@ -78,6 +78,7 @@ export default function Acomptes() {
   const [vue, setVue] = useState('en_cours');
   const [ouverte, setOuverte] = useState(null);
   const [nouvelle, setNouvelle] = useState(false);
+  const [choix, setChoix] = useState(null); // mode « supprimer plusieurs » : Set des commandes cochées
 
   async function charger() {
     const { data, error } = await supabase.from('commandes_fournisseur').select('*, versements:versements_fournisseur(*)').order('cree_le', { ascending: false });
@@ -97,6 +98,17 @@ export default function Acomptes() {
   const resteRmb = enCours.reduce((t, c) => t + Math.max(0, c.b.resteRmb || 0), 0);
   const resteEur = enCours.reduce((t, c) => t + Math.max(0, c.b.resteEur || 0), 0);
   const c = ouverte && avecBilan.find((x) => x.id === ouverte);
+
+  async function supprimerChoix() {
+    const ids = [...(choix || [])];
+    if (!ids.length) return;
+    const nbV = avecBilan.filter((x) => choix.has(x.id)).reduce((t, x) => t + x.versements.length, 0);
+    if (!window.confirm(`Supprimer définitivement ${ids.length} commande${ids.length > 1 ? 's' : ''} et ${nbV} versement${nbV > 1 ? 's' : ''} ?`)) return;
+    const { error } = await supabase.from('commandes_fournisseur').delete().in('id', ids);
+    if (error) return window.alert(`Suppression impossible : ${error.message}`);
+    setChoix(null);
+    charger();
+  }
 
   return (
     <>
@@ -124,7 +136,24 @@ export default function Acomptes() {
         )}
         <div className="liste">
           {liste.map((x) => (
-            <button type="button" className="carte" key={x.id} onClick={() => setOuverte(x.id)} style={{ textAlign: 'left', width: '100%' }}>
+            <button
+              type="button"
+              className="carte"
+              key={x.id}
+              onClick={() => {
+                if (!choix) return setOuverte(x.id);
+                const n = new Set(choix);
+                if (n.has(x.id)) n.delete(x.id);
+                else n.add(x.id);
+                setChoix(n);
+              }}
+              style={{ textAlign: 'left', width: '100%', outline: choix?.has(x.id) ? '2px solid #c92a2a' : undefined }}
+            >
+              {choix && (
+                <span aria-hidden style={{ fontSize: 22, alignSelf: 'center', width: 28 }}>
+                  {choix.has(x.id) ? '☑️' : '⬜'}
+                </span>
+              )}
               <div className="corps">
                 <div className="titre">{x.fournisseur_nom}</div>
                 {x.titre && <div className="details">{x.titre}</div>}
@@ -165,9 +194,27 @@ export default function Acomptes() {
       </main>
       <div className="barre">
         <div className="barre-in">
-          <button type="button" className="btn btn-rouge" onClick={() => setNouvelle(true)}>
-            + Nouvelle commande fournisseur
-          </button>
+          {choix ? (
+            <div className="deux">
+              <button type="button" className="btn" onClick={() => setChoix(null)}>
+                Annuler
+              </button>
+              <button type="button" className="btn btn-rouge" onClick={supprimerChoix} disabled={!choix.size}>
+                Supprimer ({choix.size})
+              </button>
+            </div>
+          ) : (
+            <div className={avecBilan.length > 0 ? 'deux' : undefined}>
+              {avecBilan.length > 0 && (
+                <button type="button" className="btn" onClick={() => setChoix(new Set())}>
+                  Supprimer…
+                </button>
+              )}
+              <button type="button" className="btn btn-rouge" onClick={() => setNouvelle(true)}>
+                + Nouvelle commande
+              </button>
+            </div>
+          )}
         </div>
       </div>
       {nouvelle && (
@@ -264,6 +311,7 @@ function DetailCommande({ c, fournisseurs, onFermer, onChange }) {
   const [occupe, setOccupe] = useState(false);
   const [erreur, setErreur] = useState('');
   const [modifier, setModifier] = useState(false);
+  const [edite, setEdite] = useState(null); // versement en cours de modification
   const b = c.b;
 
   // Bouton « Solder » : propose le reste à payer
@@ -352,22 +400,31 @@ function DetailCommande({ c, fournisseurs, onFermer, onChange }) {
       <div className="lab">Versements ({c.versements.length})</div>
       {!c.versements.length && <div className="aide">Aucun acompte pour l’instant.</div>}
       <div className="liste" style={{ gap: 6 }}>
-        {c.versements.map((v, i) => (
-          <div key={v.id} className="carte" style={{ alignItems: 'center' }}>
-            <div className="corps">
-              <div className="titre" style={{ fontSize: 15 }}>
-                {i + 1}. {dateFr(v.date)}
-                {v.note ? ` · ${v.note}` : ''}
+        {c.versements.map((v, i) =>
+          edite?.id === v.id ? (
+            <ModifierVersement key={v.id} v={v} onFini={() => setEdite(null)} onChange={onChange} />
+          ) : (
+            <div key={v.id} className="carte" style={{ alignItems: 'center' }}>
+              <div className="corps">
+                <div className="titre" style={{ fontSize: 15 }}>
+                  {i + 1}. {dateFr(v.date)}
+                  {v.note ? ` · ${v.note}` : ''}
+                </div>
+                <div style={{ fontSize: 15, fontWeight: 700 }}>
+                  {[v.montant_rmb != null ? yuan(v.montant_rmb) : null, v.montant_eur != null ? euro(v.montant_eur) : null].filter(Boolean).join(' · ')}
+                </div>
               </div>
-              <div style={{ fontSize: 15, fontWeight: 700 }}>
-                {[v.montant_rmb != null ? yuan(v.montant_rmb) : null, v.montant_eur != null ? euro(v.montant_eur) : null].filter(Boolean).join(' · ')}
+              <div style={{ display: 'flex', gap: 6 }}>
+                <button type="button" className="btn" style={{ padding: '0 12px', height: 36, fontSize: 13 }} onClick={() => setEdite(v)}>
+                  Modifier
+                </button>
+                <button type="button" className="btn btn-danger" style={{ padding: '0 12px', height: 36, fontSize: 13 }} onClick={() => retirer(v)}>
+                  Supprimer
+                </button>
               </div>
             </div>
-            <button type="button" className="lien-btn" aria-label="Supprimer ce versement" onClick={() => retirer(v)}>
-              ✕
-            </button>
-          </div>
-        ))}
+          )
+        )}
       </div>
 
       <div className="bloc" style={{ marginTop: 12 }}>
@@ -404,9 +461,53 @@ function DetailCommande({ c, fournisseurs, onFermer, onChange }) {
           Modifier la commande
         </button>
         <button type="button" className="btn btn-danger" onClick={supprimer}>
-          Supprimer
+          Supprimer la commande
         </button>
       </div>
     </Feuille>
+  );
+}
+
+// Correction d'un versement (date, montants, note) ; vider une case la supprime
+function ModifierVersement({ v, onFini, onChange }) {
+  const [date, setDate] = useState(v.date);
+  const [rmb, setRmb] = useState(v.montant_rmb != null ? String(v.montant_rmb) : '');
+  const [eur, setEur] = useState(v.montant_eur != null ? String(v.montant_eur) : '');
+  const [note, setNote] = useState(v.note || '');
+  const [occupe, setOccupe] = useState(false);
+  async function enregistrer() {
+    if (n2(rmb) == null && n2(eur) == null) return window.alert('Il faut au moins un montant (¥ ou €). Pour enlever ce versement, utilise « Supprimer ».');
+    setOccupe(true);
+    const { error } = await supabase.from('versements_fournisseur').update({ date, montant_rmb: n2(rmb), montant_eur: n2(eur), note: note.trim() || null }).eq('id', v.id);
+    setOccupe(false);
+    if (error) return window.alert(`Enregistrement impossible : ${error.message}`);
+    onFini();
+    onChange();
+  }
+  return (
+    <div className="bloc">
+      <Champ label="Date">
+        <input type="date" value={date} onChange={(e) => setDate(e.target.value || v.date)} />
+      </Champ>
+      <div className="deux">
+        <Champ label="Montant en ¥">
+          <input inputMode="decimal" value={rmb} onChange={(e) => setRmb(e.target.value)} placeholder="vide = pas de montant en ¥" />
+        </Champ>
+        <Champ label="Montant en €">
+          <input inputMode="decimal" value={eur} onChange={(e) => setEur(e.target.value)} placeholder="vide = pas de montant en €" />
+        </Champ>
+      </div>
+      <Champ label="Note">
+        <input value={note} onChange={(e) => setNote(e.target.value)} />
+      </Champ>
+      <div className="deux">
+        <button type="button" className="btn" onClick={onFini}>
+          Annuler
+        </button>
+        <button type="button" className="btn btn-rouge" onClick={enregistrer} disabled={occupe}>
+          Enregistrer
+        </button>
+      </div>
+    </div>
   );
 }
