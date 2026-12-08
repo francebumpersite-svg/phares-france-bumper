@@ -5,9 +5,9 @@ import { admin, appelant, cors, json } from "../_shared/commun.ts";
 
 const MODELES = [Deno.env.get("ETIQUETTE_MODELE"), "claude-sonnet-5-5", "claude-haiku-5-5"].filter(Boolean) as string[];
 
-const CONSIGNE = `Cette photo montre UNE étiquette collée sur un phare de voiture (déjà recadrée sur l'étiquette).
-Repère chaque élément imprimé et sa place. Les positions sont des fractions de la largeur et de la hauteur
-de la photo (0 = bord gauche/haut, 1 = bord droit/bas) : x et y = coin haut-gauche, l = largeur, h = hauteur.
+const CONSIGNE = (L: number, H: number) => `Cette photo montre UNE étiquette collée sur un phare de voiture (déjà recadrée sur l'étiquette).
+La photo fait ${L} × ${H} pixels. Repère chaque élément imprimé et sa place EN PIXELS, le plus précisément possible :
+x et y = coin haut-gauche, l = largeur, h = hauteur (0,0 = coin haut-gauche de la photo).
 Réponds UNIQUEMENT avec un objet JSON (sans texte autour, sans balises) :
 {
   "marque": "marque du véhicule si on la reconnaît (logo ou référence), sinon null",
@@ -16,15 +16,19 @@ Réponds UNIQUEMENT avec un objet JSON (sans texte autour, sans balises) :
   "elements": [
     { "type": "texte", "texte": "texte exact d'UNE ligne, recopié sans rien corriger", "x": 0, "y": 0, "l": 0, "h": 0, "gras": false, "barre": false },
     { "type": "datamatrix", "x": 0, "y": 0, "l": 0, "h": 0 },
+    { "type": "codebarre", "x": 0, "y": 0, "l": 0, "h": 0 },
     { "type": "emark", "num": "chiffre écrit à côté du E dans le cercle", "x": 0, "y": 0, "l": 0, "h": 0 },
     { "type": "logo", "x": 0, "y": 0, "l": 0, "h": 0 }
   ]
 }
 Règles :
-- Un élément "texte" par ligne ou par groupe de mots bien séparé. h = hauteur des lettres majuscules de la ligne.
+- Un élément "texte" par ligne ou par groupe de mots bien séparé (deux textes ne doivent jamais se chevaucher).
+- Pour un texte : x = bord gauche de la première lettre, l = largeur exacte jusqu'au bord droit de la dernière lettre,
+  y = haut des majuscules, h = hauteur des majuscules (du haut des majuscules jusqu'à la ligne de base, sans les jambages).
 - "barre": true si le texte est barré à la main ou imprimé barré.
 - Les flèches s'écrivent avec ← → ↑ ↓.
-- "datamatrix" pour chaque code carré (petits carrés noirs et blancs), "logo" pour un logo de marque.
+- "datamatrix" pour chaque code carré (petits carrés noirs et blancs), "codebarre" pour chaque code-barres à lignes
+  verticales (seulement les barres, sans le texte en dessous), "logo" pour un logo de marque ou de fabricant.
 - N'invente rien : si un texte est illisible, ne le mets pas.`;
 
 Deno.serve(async (req) => {
@@ -42,12 +46,14 @@ Deno.serve(async (req) => {
   if (!cle) return json({ erreur: "CLE_MANQUANTE" }, 400);
 
   const corps = await req.json().catch(() => ({}));
-  const image = corps.image as { b64?: string; type?: string } | undefined;
+  const image = corps.image as { b64?: string; type?: string; largeur?: number; hauteur?: number } | undefined;
   if (!image?.b64) return json({ erreur: "Aucune photo reçue." }, 400);
+  const L = Number(image.largeur) || 1000;
+  const H = Number(image.hauteur) || 1000;
 
   const contenu = [
     { type: "image", source: { type: "base64", media_type: image.type || "image/jpeg", data: String(image.b64) } },
-    { type: "text", text: CONSIGNE },
+    { type: "text", text: CONSIGNE(L, H) },
   ];
 
   let dernier = "";
@@ -69,6 +75,13 @@ Deno.serve(async (req) => {
     if (!m) return json({ erreur: "Étiquette illisible, reprends une photo plus nette." }, 400);
     try {
       const res = JSON.parse(m[0]);
+      // Pixels → fractions de la photo (ce qu'attend l'appli)
+      for (const e of res.elements || []) {
+        e.x = Number(e.x) / L;
+        e.l = Number(e.l) / L;
+        e.y = Number(e.y) / H;
+        e.h = Number(e.h) / H;
+      }
       return json({ ok: true, resultat: res, modele });
     } catch {
       return json({ erreur: "Étiquette illisible, reprends une photo plus nette." }, 400);

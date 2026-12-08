@@ -9,6 +9,7 @@ import { COTES, libelleCote, uid } from '../lib/outils.js';
 import { Champ, Icone, Interrupteur, Segments, Vide } from '../composants/ui.jsx';
 import DessinEtiquette, { svgImpression } from '../composants/DessinEtiquette.jsx';
 import {
+  FORMATS_BARRES,
   LIBELLES_ELEMENT,
   MARQUES_ETIQUETTE,
   arrondi,
@@ -365,13 +366,13 @@ function Creation({ onAnnuler, onPret }) {
     const H = nombreOuNull(hauteur);
     if (!W || !H) return setMessage('Mets la largeur et la hauteur de l’étiquette en mm (mesure l’ancienne avec une règle).');
     setEtape('lecture');
-    setMessage('Lecture des codes carrés…');
+    setMessage('Lecture des codes…');
     const ops = [rogne.op];
     const codes = await lireCodesCarres(rogne.canvas);
     let analyse = null;
     let info = '';
     if (navigator.onLine) {
-      setMessage(`${codes.length} code${codes.length > 1 ? 's' : ''} carré${codes.length > 1 ? 's' : ''} lu${codes.length > 1 ? 's' : ''}. Lecture des textes…`);
+      setMessage(`${codes.length} code${codes.length > 1 ? 's' : ''} lu${codes.length > 1 ? 's' : ''}. Lecture des textes…`);
       try {
         const r = await appelFonction('etiquette-photo', { image: await canvasEnBase64(rogne.canvas) });
         analyse = r.resultat;
@@ -382,7 +383,7 @@ function Creation({ onAnnuler, onPret }) {
           : `Textes non lus (${m}). Ajoute-les à la main, en suivant la photo en transparence.`;
       }
     } else {
-      info = 'Pas de réseau : seuls les codes carrés ont été lus. Ajoute les textes à la main, en suivant la photo en transparence.';
+      info = 'Pas de réseau : seuls les codes ont été lus. Ajoute les textes à la main, en suivant la photo en transparence.';
     }
     const elements = elementsDepuisLecture({ analyse, codes, W, H });
     // Logos : découpés dans la photo et passés en noir et blanc
@@ -412,7 +413,22 @@ function Creation({ onAnnuler, onPret }) {
     if (analyse?.reference && !et.ref) ajout.ref = String(analyse.reference);
     if (analyse?.cote && !et.cote && ['gauche', 'droit'].includes(analyse.cote)) ajout.cote = analyse.cote;
     const textes = elements.filter((x) => x.type === 'texte').length;
-    onPret({ ...et, ...ajout, largeur_mm: W, hauteur_mm: H, elements, photo_origine: rogne.chemin, _info: info || `${textes} texte${textes > 1 ? 's' : ''} et ${codes.length} code${codes.length > 1 ? 's' : ''} carré${codes.length > 1 ? 's' : ''} lus. Vérifie chaque ligne avec la photo en transparence, puis enregistre.` }, ops);
+    const nbCodes = elements.filter((x) => (x.type === 'datamatrix' || x.type === 'codebarre') && x.contenu).length;
+    const aRemplir = elements.filter((x) => (x.type === 'datamatrix' || x.type === 'codebarre') && !x.contenu).length;
+    onPret(
+      {
+        ...et,
+        ...ajout,
+        largeur_mm: W,
+        hauteur_mm: H,
+        elements,
+        photo_origine: rogne.chemin,
+        _info:
+          info ||
+          `${textes} texte${textes > 1 ? 's' : ''} et ${nbCodes} code${nbCodes > 1 ? 's' : ''} lus${aRemplir ? `, ${aRemplir} code${aRemplir > 1 ? 's' : ''} à remplir (photo de près)` : ''}. Vérifie avec la photo d’origine en dessous, puis enlève-la pour voir le rendu imprimé.`
+      },
+      ops
+    );
   }
 
   if (etape === 'recadrage' && fichier)
@@ -778,7 +794,7 @@ function Editeur({ initial, opsDepart, onAnnuler, onEnregistrer }) {
   const [ops, setOps] = useState(opsDepart);
   const [sel, setSel] = useState(null);
   const [calque, setCalque] = useState(!!depart.photo_origine);
-  const [opacite, setOpacite] = useState(0.4);
+  const [opacite, setOpacite] = useState(0.3);
   const [info, setInfo] = useState(_info || '');
   const [decoupe, setDecoupe] = useState(null); // { elId, source, canvas }
   const [erreur, setErreur] = useState('');
@@ -936,9 +952,16 @@ function Editeur({ initial, opsDepart, onAnnuler, onEnregistrer }) {
 
       {et.photo_origine && (
         <div className="etq-ligne">
-          <span>Photo en transparence</span>
-          <Interrupteur actif={calque} onChange={setCalque} label="Photo en transparence" />
-          {calque && <input type="range" min={0.1} max={0.9} step={0.05} value={opacite} onChange={(e) => setOpacite(Number(e.target.value))} aria-label="Transparence de la photo" className="etq-curseur" />}
+          <span>
+            Photo d’origine en dessous <small className="aide">(jamais imprimée)</small>
+          </span>
+          <Interrupteur actif={calque} onChange={setCalque} label="Photo d’origine en dessous" />
+          {calque && <input type="range" min={0.1} max={0.6} step={0.05} value={opacite} onChange={(e) => setOpacite(Number(e.target.value))} aria-label="Transparence de la photo" className="etq-curseur" />}
+          {calque && (
+            <div className="aide" style={{ width: '100%' }}>
+              Le dessin noir est ce qui sera imprimé. Enlève la photo pour voir le rendu final.
+            </div>
+          )}
         </div>
       )}
 
@@ -948,6 +971,9 @@ function Editeur({ initial, opsDepart, onAnnuler, onEnregistrer }) {
         </button>
         <button type="button" className="puce" onClick={() => ajouter('datamatrix')}>
           + Code carré
+        </button>
+        <button type="button" className="puce" onClick={() => ajouter('codebarre')}>
+          + Code-barres
         </button>
         <button type="button" className="puce" onClick={() => ajouter('image')}>
           + Logo
@@ -1014,7 +1040,7 @@ function Editeur({ initial, opsDepart, onAnnuler, onEnregistrer }) {
               <ChoixPhoto
                 onFichier={async (f) => {
                   const i = await chargerImage(URL.createObjectURL(f));
-                  const codes = await lireCodesCarres(tourner(i, 0, 2400));
+                  const codes = (await lireCodesCarres(tourner(i, 0, 2400))).filter((c) => c.type === 'datamatrix');
                   if (!codes.length) return setInfo('Aucun code carré lisible sur cette photo. Prends-le de plus près, bien net et sans reflet.');
                   majEl(el.id, { contenu: codes[0].texte });
                   setInfo(codes.length > 1 ? `${codes.length} codes trouvés : le premier a été mis. Change-le si ce n’est pas le bon.` : 'Code lu ✓');
@@ -1024,6 +1050,37 @@ function Editeur({ initial, opsDepart, onAnnuler, onEnregistrer }) {
               <div className="etq-ligne">
                 <span>Code rectangulaire</span>
                 <Interrupteur actif={!!el.rect} onChange={(v) => majEl(el.id, { rect: v })} label="Code rectangulaire" />
+              </div>
+            </>
+          )}
+
+          {el.type === 'codebarre' && (
+            <>
+              <Champ label="Contenu du code-barres" aide={el.contenu ? 'Le code-barres est recréé à l’identique à partir de ce contenu.' : 'Vide : lis le code-barres sur une photo, ou tape les chiffres écrits dessous.'}>
+                <input value={el.contenu} onChange={(e) => majEl(el.id, { contenu: e.target.value })} style={{ fontFamily: 'var(--mono)' }} />
+              </Champ>
+              <Champ label="Format">
+                <select value={el.format || 'Code128'} onChange={(e) => majEl(el.id, { format: e.target.value })}>
+                  {Object.entries(FORMATS_BARRES).map(([k, f]) => (
+                    <option key={k} value={k}>
+                      {f.nom}
+                    </option>
+                  ))}
+                </select>
+              </Champ>
+              <div className="lab">Lire ce code-barres sur une photo</div>
+              <ChoixPhoto
+                onFichier={async (f) => {
+                  const i = await chargerImage(URL.createObjectURL(f));
+                  const codes = (await lireCodesCarres(tourner(i, 0, 2400))).filter((c) => c.type === 'codebarre');
+                  if (!codes.length) return setInfo('Aucun code-barres lisible sur cette photo. Prends-le de plus près, bien à plat et sans reflet.');
+                  majEl(el.id, { contenu: codes[0].texte, format: codes[0].format });
+                  setInfo(codes.length > 1 ? `${codes.length} codes-barres trouvés : le premier a été mis. Change-le si ce n’est pas le bon.` : 'Code-barres lu ✓');
+                }}
+              />
+              <div className="deux">
+                <Pas label="Largeur" valeur={el.l} pas={0.5} min={5} max={300} onChange={(v) => majEl(el.id, { l: v })} />
+                <Pas label="Hauteur" valeur={el.h} pas={0.5} min={1} max={100} onChange={(v) => majEl(el.id, { h: v })} />
               </div>
             </>
           )}
@@ -1137,7 +1194,7 @@ function Editeur({ initial, opsDepart, onAnnuler, onEnregistrer }) {
                 <div className="val" style={{ fontWeight: 500 }}>
                   {x.type === 'texte'
                     ? x.texte || '—'
-                    : x.type === 'datamatrix'
+                    : x.type === 'datamatrix' || x.type === 'codebarre'
                       ? x.contenu
                         ? x.contenu.slice(0, 40)
                         : '⚠️ contenu à remplir'

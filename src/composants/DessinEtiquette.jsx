@@ -2,7 +2,7 @@
 // Sert à l'écran (aperçu, éditeur) et à l'impression (même dessin, converti en image).
 import { forwardRef } from 'react';
 import { srcPhoto } from '../lib/donnees.jsx';
-import { POLICE, boiteElement, cheminMatrice, contourGras, largeurTexte, matriceDataMatrix, niveauGras } from '../lib/etiquettes.js';
+import { POLICE, barresCodeBarre, boiteElement, cheminMatrice, contourGras, largeurTexte, matriceDataMatrix, niveauGras } from '../lib/etiquettes.js';
 
 function Element({ el, images, impression }) {
   if (el.type === 'texte') {
@@ -35,7 +35,7 @@ function Element({ el, images, impression }) {
       if (impression) return null;
       return (
         <g>
-          <rect x={el.x} y={el.y} width={el.l} height={el.l} fill="#f2f2f2" stroke="#999" strokeWidth={0.2} strokeDasharray="0.8 0.6" />
+          <rect x={el.x} y={el.y} width={el.l} height={el.l} fill="rgba(240,240,240,0.45)" stroke="#999" strokeWidth={0.2} strokeDasharray="0.8 0.6" />
           <text x={el.x + el.l / 2} y={el.y + el.l / 2 + el.l * 0.15} fontSize={el.l * 0.45} textAnchor="middle" fontFamily={POLICE} fill="#999">
             ?
           </text>
@@ -44,6 +44,28 @@ function Element({ el, images, impression }) {
     }
     const k = el.l / m.l;
     return <path d={cheminMatrice(m)} transform={`translate(${el.x} ${el.y}) scale(${k})`} fill="#000" shapeRendering="crispEdges" />;
+  }
+  if (el.type === 'codebarre') {
+    const b = el.contenu ? barresCodeBarre(el.contenu, el.format) : null;
+    if (!b) {
+      if (impression) return null;
+      return (
+        <g>
+          <rect x={el.x} y={el.y} width={el.l} height={el.h} fill="rgba(240,240,240,0.55)" stroke="#999" strokeWidth={0.2} strokeDasharray="0.8 0.6" />
+          <text x={el.x + el.l / 2} y={el.y + el.h / 2 + 1} fontSize={Math.min(3, el.h * 0.5)} textAnchor="middle" fontFamily={POLICE} fill="#888">
+            code-barres ?
+          </text>
+        </g>
+      );
+    }
+    const k = el.l / b.total;
+    let x = 0;
+    let d = '';
+    b.sbs.forEach((w, i) => {
+      if (i % 2 === 0) d += `M${x} 0h${w}v1h${-w}z`;
+      x += w;
+    });
+    return <path d={d} transform={`translate(${el.x} ${el.y}) scale(${k} ${el.h})`} fill="#000" shapeRendering="crispEdges" />;
   }
   if (el.type === 'emark') {
     const d = Number(el.d) || 6;

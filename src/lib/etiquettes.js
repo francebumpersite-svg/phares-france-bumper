@@ -24,7 +24,49 @@ export const nouvelleEtiquette = (infos = {}) => ({
   ...infos
 });
 
-export const LIBELLES_ELEMENT = { texte: 'Texte', datamatrix: 'Code carré', image: 'Logo / image', emark: 'Homologation (E)', cadre: 'Cadre' };
+export const LIBELLES_ELEMENT = { texte: 'Texte', datamatrix: 'Code carré', codebarre: 'Code-barres', image: 'Logo / image', emark: 'Homologation (E)', cadre: 'Cadre' };
+
+// Codes-barres (lignes) : format lu dans la photo → générateur
+export const FORMATS_BARRES = {
+  Code128: { bcid: 'code128', nom: 'Code 128' },
+  Code39: { bcid: 'code39', nom: 'Code 39' },
+  Code93: { bcid: 'code93', nom: 'Code 93' },
+  ITF: { bcid: 'interleaved2of5', nom: 'ITF (2 parmi 5)' },
+  EAN13: { bcid: 'ean13', nom: 'EAN-13' },
+  EAN8: { bcid: 'ean8', nom: 'EAN-8' },
+  UPCA: { bcid: 'upca', nom: 'UPC-A' },
+  Codabar: { bcid: 'rationalizedCodabar', nom: 'Codabar' }
+};
+const cacheBarres = new Map();
+// Largeurs des barres et des espaces (barre, espace, barre…) ; null si le contenu ne va pas avec le format
+export function barresCodeBarre(contenu, format = 'Code128') {
+  const cle = `${format}|${contenu}`;
+  if (cacheBarres.has(cle)) return cacheBarres.get(cle);
+  let r = null;
+  try {
+    const b = bwipjs.raw(FORMATS_BARRES[format]?.bcid || 'code128', contenu, {})?.[0];
+    if (b?.sbs) {
+      const sbs = Array.from(b.sbs);
+      r = { sbs, total: sbs.reduce((a, x) => a + x, 0) };
+    }
+  } catch {
+    r = null;
+  }
+  cacheBarres.set(cle, r);
+  return r;
+}
+
+// Mesure réelle d'un texte (police Arial), en mm, pour une taille t
+let ctxMesure = null;
+export function mesureTexte(texte, t, gras = false) {
+  try {
+    ctxMesure = ctxMesure || document.createElement('canvas').getContext('2d');
+    ctxMesure.font = `${gras ? 700 : 400} 100px Arial, Helvetica, sans-serif`;
+    return (ctxMesure.measureText(String(texte || '')).width / 100) * t;
+  } catch {
+    return String(texte || '').length * t * 0.56;
+  }
+}
 
 export function nouvelElement(type, et) {
   const W = Number(et.largeur_mm) || 90;
@@ -32,6 +74,7 @@ export function nouvelElement(type, et) {
   const id = uid();
   if (type === 'texte') return { id, type, x: 3, y: H / 2 - 1.5, t: 3, texte: 'Texte', graisse: 0, barre: false };
   if (type === 'datamatrix') return { id, type, x: W / 2 - 5, y: H / 2 - 5, l: 10, contenu: '' };
+  if (type === 'codebarre') return { id, type, x: 3, y: H / 2 - 4, l: Math.min(50, W - 6), h: 8, contenu: '', format: 'Code128' };
   if (type === 'emark') return { id, type, x: 3, y: H - 8, d: 6, num: '' };
   if (type === 'cadre') return { id, type, x: 0.5, y: 0.5, l: W - 1, h: H - 1, r: 1.5, ep: 0.3 };
   return { id, type: 'image', x: 2, y: 2, l: 8, h: 8, chemin: null };
@@ -50,7 +93,7 @@ export const contourGras = (el) => {
 };
 
 // Largeur approximative d'un texte (Arial ≈ 0,56 × la taille par caractère)
-export const largeurTexte = (el) => Math.max(1, String(el.texte || '').length * el.t * 0.56 * (niveauGras(el) ? 1.06 : 1) + contourGras(el));
+export const largeurTexte = (el) => Math.max(1, mesureTexte(el.texte, Number(el.t) || 3, niveauGras(el) > 0) + contourGras(el));
 
 // --- Codes carrés (DataMatrix) ---
 const cacheDm = new Map();
@@ -95,6 +138,7 @@ export function cheminMatrice(m) {
 export function boiteElement(el) {
   if (el.type === 'texte') return { x: el.x, y: el.y, l: largeurTexte(el), h: el.t };
   if (el.type === 'emark') return { x: el.x, y: el.y, l: el.d, h: el.d };
+  if (el.type === 'codebarre') return { x: el.x, y: el.y, l: el.l, h: el.h };
   if (el.type === 'datamatrix') {
     const m = el.contenu ? matriceDataMatrix(el.contenu, el.rect) : null;
     return { x: el.x, y: el.y, l: el.l, h: m ? (el.l * m.h) / m.l : el.l };
@@ -205,13 +249,13 @@ export function noirEtBlanc(canvas, seuil = null) {
 
 export const canvasEnBlob = (c, type = 'image/png', q = 0.9) => new Promise((ok) => c.toBlob(ok, type, q));
 
-export async function canvasEnBase64(c, max = 1600) {
+export async function canvasEnBase64(c, max = 1568) {
   const k = Math.min(1, max / Math.max(c.width, c.height));
   const t = document.createElement('canvas');
   t.width = Math.round(c.width * k);
   t.height = Math.round(c.height * k);
   t.getContext('2d').drawImage(c, 0, 0, t.width, t.height);
-  return { b64: t.toDataURL('image/jpeg', 0.9).split(',')[1], type: 'image/jpeg' };
+  return { b64: t.toDataURL('image/jpeg', 0.92).split(',')[1], type: 'image/jpeg', largeur: t.width, hauteur: t.height };
 }
 
 // --- Lecture des codes carrés sur une photo (hors connexion, dans le téléphone) ---
@@ -229,13 +273,13 @@ async function zxing() {
   return zxingPret;
 }
 
-// Renvoie [{ texte, x, y, l, h }] en fractions de l'image
+// Renvoie [{ type, format, texte, x, y, l, h }] en fractions de l'image (codes carrés et codes-barres)
 export async function lireCodesCarres(canvas) {
   try {
     const { readBarcodes } = await zxing();
     const ctx = canvas.getContext('2d', { willReadFrequently: true });
     const im = ctx.getImageData(0, 0, canvas.width, canvas.height);
-    const res = await readBarcodes(im, { formats: ['DataMatrix'], tryHarder: true, tryRotate: true, tryInvert: true, tryDownscale: true, maxNumberOfSymbols: 10 });
+    const res = await readBarcodes(im, { formats: ['DataMatrix', ...Object.keys(FORMATS_BARRES)], tryHarder: true, tryRotate: true, tryInvert: true, tryDownscale: true, maxNumberOfSymbols: 12 });
     return res
       .filter((r) => r.isValid && r.text)
       .map((r) => {
@@ -244,7 +288,16 @@ export async function lireCodesCarres(canvas) {
         const ys = [p.topLeft.y, p.topRight.y, p.bottomLeft.y, p.bottomRight.y];
         const x = Math.min(...xs);
         const y = Math.min(...ys);
-        return { texte: r.text, x: x / canvas.width, y: y / canvas.height, l: (Math.max(...xs) - x) / canvas.width, h: (Math.max(...ys) - y) / canvas.height };
+        const format = Object.keys(FORMATS_BARRES).find((f) => r.format === f || String(r.format).startsWith(f)) || null;
+        return {
+          type: r.format === 'DataMatrix' ? 'datamatrix' : 'codebarre',
+          format: r.format === 'DataMatrix' ? null : format || 'Code128',
+          texte: r.text,
+          x: x / canvas.width,
+          y: y / canvas.height,
+          l: (Math.max(...xs) - x) / canvas.width,
+          h: (Math.max(...ys) - y) / canvas.height
+        };
       });
   } catch {
     return [];
@@ -256,23 +309,43 @@ export async function lireCodesCarres(canvas) {
 export function elementsDepuisLecture({ analyse, codes, W, H }) {
   const els = [];
   const cl = (v) => Math.max(0, Math.min(1, Number(v) || 0));
-  const codesRestants = [...(codes || [])];
+  const restants = [...(codes || [])];
   const recouvre = (a, b) => !(a.x + a.l < b.x || b.x + b.l < a.x || a.y + a.h < b.y || b.y + b.h < a.y);
+  const prendre = (type, box) => {
+    const i = restants.findIndex((c) => c.type === type && recouvre(c, box));
+    return i >= 0 ? restants.splice(i, 1)[0] : null;
+  };
 
   for (const e of analyse?.elements || []) {
     const box = { x: cl(e.x), y: cl(e.y), l: cl(e.l), h: cl(e.h) };
     if (e.type === 'texte' && String(e.texte || '').trim()) {
+      const texte = String(e.texte).trim();
+      const gras = !!e.gras;
       const cap = box.h * H;
-      const t = Math.max(1, Math.min(12, cap / 0.72));
-      els.push({ id: uid(), type: 'texte', x: n1(box.x * W), y: n1(box.y * H - (t - cap) * 0.55), t: n1(t), texte: String(e.texte).trim(), graisse: e.gras ? 1 : 0, barre: !!e.barre });
+      const tHaut = Math.max(0.8, cap / 0.716);
+      // Taille calée sur la largeur du texte d'origine (plus fiable), si elle reste proche de la hauteur
+      const l1 = mesureTexte(texte, 1, gras);
+      const tLarg = l1 > 0 ? (box.l * W) / l1 : tHaut;
+      const t = Math.max(0.8, Math.min(14, tLarg > tHaut * 0.6 && tLarg < tHaut * 1.5 ? tLarg : tHaut));
+      // Ligne de base = bas des majuscules dans la photo
+      const base = (box.y + box.h) * H;
+      els.push({ id: uid(), type: 'texte', x: n1(box.x * W), y: n1(base - t * 0.8), t: n1(t), texte, graisse: gras ? 1 : 0, barre: !!e.barre });
     } else if (e.type === 'datamatrix') {
-      const i = codesRestants.findIndex((c) => recouvre(c, box));
-      if (i >= 0) {
-        const c = codesRestants.splice(i, 1)[0];
-        els.push({ id: uid(), type: 'datamatrix', x: n1(c.x * W), y: n1(c.y * H), l: n1(Math.max(2, c.l * W)), contenu: c.texte });
-      } else {
-        els.push({ id: uid(), type: 'datamatrix', x: n1(box.x * W), y: n1(box.y * H), l: n1(Math.max(2, Math.min(box.l * W, box.h * H))), contenu: '' });
-      }
+      const c = prendre('datamatrix', box);
+      if (c) els.push({ id: uid(), type: 'datamatrix', x: n1(c.x * W), y: n1(c.y * H), l: n1(Math.max(2, c.l * W)), contenu: c.texte });
+      else els.push({ id: uid(), type: 'datamatrix', x: n1(box.x * W), y: n1(box.y * H), l: n1(Math.max(2, Math.min(box.l * W, box.h * H))), contenu: '' });
+    } else if (e.type === 'codebarre') {
+      const c = prendre('codebarre', box);
+      els.push({
+        id: uid(),
+        type: 'codebarre',
+        x: n1(box.x * W),
+        y: n1(box.y * H),
+        l: n1(Math.max(5, box.l * W)),
+        h: n1(Math.max(2, box.h * H)),
+        contenu: c?.texte || '',
+        format: c?.format || 'Code128'
+      });
     } else if (e.type === 'emark') {
       const d = Math.max(2, Math.min(box.l * W, box.h * H));
       els.push({ id: uid(), type: 'emark', x: n1(box.x * W), y: n1(box.y * H), d: n1(d), num: String(e.num ?? '').replace(/[^\dA-Za-z]/g, '') });
@@ -281,7 +354,10 @@ export function elementsDepuisLecture({ analyse, codes, W, H }) {
     }
   }
   // Codes lus dans le téléphone mais pas repérés par Claude (ou Claude indisponible)
-  for (const c of codesRestants) els.push({ id: uid(), type: 'datamatrix', x: n1(c.x * W), y: n1(c.y * H), l: n1(Math.max(2, c.l * W)), contenu: c.texte });
+  for (const c of restants) {
+    if (c.type === 'datamatrix') els.push({ id: uid(), type: 'datamatrix', x: n1(c.x * W), y: n1(c.y * H), l: n1(Math.max(2, c.l * W)), contenu: c.texte });
+    else els.push({ id: uid(), type: 'codebarre', x: n1(c.x * W), y: n1(c.y * H), l: n1(Math.max(5, c.l * W)), h: n1(Math.max(5, c.h * H)), contenu: c.texte, format: c.format });
+  }
   return els;
 }
 
@@ -319,6 +395,8 @@ export function avertissements(et) {
   for (const el of et.elements || []) {
     if (el.type === 'datamatrix' && !el.contenu) a.push('Un code carré n’a pas de contenu : il ne sera pas imprimé.');
     if (el.type === 'datamatrix' && el.contenu && !matriceDataMatrix(el.contenu, el.rect)) a.push(`Le code carré « ${el.contenu.slice(0, 20)} » ne peut pas être créé.`);
+    if (el.type === 'codebarre' && !el.contenu) a.push('Un code-barres n’a pas de contenu : il ne sera pas imprimé.');
+    if (el.type === 'codebarre' && el.contenu && !barresCodeBarre(el.contenu, el.format)) a.push(`Le code-barres « ${el.contenu.slice(0, 20)} » ne va pas avec le format ${FORMATS_BARRES[el.format]?.nom || el.format}.`);
     if (el.type === 'image' && !el.chemin) a.push('Un logo n’a pas d’image : il ne sera pas imprimé.');
     const b = boiteElement(el);
     if (b.x < -0.5 || b.y < -0.5 || b.x + b.l > W + 0.5 || b.y + b.h > H + 0.5) {
