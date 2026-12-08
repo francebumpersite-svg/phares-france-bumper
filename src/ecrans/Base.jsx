@@ -91,7 +91,7 @@ export default function Base({ mode }) {
       const { data, error } = await supabase.from('listes_commande').insert({ type, avec_ref: ref, phares: copie }).select().single();
       if (!error) {
         setListes((l) => [data, ...(l || [])]);
-        return data.id;
+        return data;
       }
       derniere = error;
     }
@@ -213,8 +213,11 @@ export default function Base({ mode }) {
                 onClick={async () => {
                   const envoi = aEnvoyer;
                   const tot = voitPrix && prixTotal ? totalPrix(envoi, d.prive) : null;
-                  const pret = await partagerListe(envoi, setPartage, avecRef, tot);
-                  if (pret) setPret({ ...pret, envoi, type: 'liste', ref: avecRef, idListe: await enregistrerListe(envoi, 'liste', avecRef) });
+                  setPartage('Enregistrement…');
+                  const l = await enregistrerListe(envoi, 'liste', avecRef);
+                  const pret = await partagerListe(envoi, setPartage, avecRef, tot, refListe(l?.numero));
+                  if (pret) setPret({ ...pret, envoi, type: 'liste', ref: avecRef, idListe: l?.id, refListe: refListe(l?.numero) });
+                  else annulerListe(l?.id);
                 }}
                 disabled={!!partage}
               >
@@ -226,8 +229,11 @@ export default function Base({ mode }) {
                 onClick={async () => {
                   const envoi = aEnvoyer;
                   const tot = voitPrix && prixTotal ? totalPrix(envoi, d.prive) : null;
-                  const pret = await listePdf(envoi, setPartage, avecRef, voitPrix && avecPrix ? d.prive : null, tot);
-                  if (pret) setPret({ ...pret, envoi, type: 'pdf', ref: avecRef, idListe: await enregistrerListe(envoi, 'pdf', avecRef) });
+                  setPartage('Enregistrement…');
+                  const l = await enregistrerListe(envoi, 'pdf', avecRef);
+                  const pret = await listePdf(envoi, setPartage, avecRef, voitPrix && avecPrix ? d.prive : null, tot, refListe(l?.numero));
+                  if (pret) setPret({ ...pret, envoi, type: 'pdf', ref: avecRef, idListe: l?.id, refListe: refListe(l?.numero) });
+                  else annulerListe(l?.id);
                 }}
                 disabled={!!partage}
               >
@@ -379,7 +385,7 @@ export default function Base({ mode }) {
       )}
       {pret && (
         <Feuille
-          titre={pret.pdf ? 'PDF prêt' : 'Liste prête'}
+          titre={`${pret.pdf ? 'PDF prêt' : 'Liste prête'}${pret.refListe ? ` · Réf. ${pret.refListe}` : ''}`}
           onFermer={() => {
             if (!pret.envoye) annulerListe(pret.idListe);
             setPret(null);
@@ -501,7 +507,7 @@ function ListesEnvoyees({ listes, d, voitPrix, onFermer, onChange, onOuvrir, onS
 
     return (
       <Feuille
-        titre={l.nom || `Liste du ${dateListe(l)}`}
+        titre={`${l.numero ? `Réf. ${refListe(l.numero)} · ` : ''}${l.nom || `Liste du ${dateListe(l)}`}`}
         onFermer={() => setOuverte(null)}
         pied={
           <>
@@ -572,7 +578,10 @@ function ListesEnvoyees({ listes, d, voitPrix, onFermer, onChange, onOuvrir, onS
         {listes.map((x) => (
           <button type="button" className="carte" key={x.id} onClick={() => setOuverte(x.id)} style={{ textAlign: 'left', width: '100%' }}>
             <div className="corps">
-              <div className="titre">{x.nom || `Liste du ${dateListe(x)}`}</div>
+              <div className="titre">
+                {x.numero ? `Réf. ${refListe(x.numero)} · ` : ''}
+                {x.nom || `Liste du ${dateListe(x)}`}
+              </div>
               <div style={LIGNE_PETITE}>
                 {x.type === 'pdf' ? 'PDF' : 'Liste'} · {dateListe(x)}
                 {nomEquipe[x.par] ? ` · ${nomEquipe[x.par]}` : ''}
@@ -725,6 +734,9 @@ function BlocTotal({ t, selection }) {
 }
 
 // Liste pour le fournisseur : toutes les photos + texte (modèle, côté, réf., quantité). Ni prix, ni liens Google.
+// Référence d'une liste envoyée : FB-0001
+export const refListe = (numero) => (numero ? `FB-${String(numero).padStart(4, '0')}` : '');
+
 // Lignes « Total » (yuans et euros) d'une liste, pour le message et le PDF
 export function lignesTotal(t) {
   if (!t) return [];
@@ -737,8 +749,8 @@ export function lignesTotal(t) {
   return [`Total : ${yuanPdf(t.yuan)} · ${eurPdf(t.eur)} (${t.nb} phare${t.nb > 1 ? 's' : ''})`, hors.length ? `Hors total : ${hors.join(', ')}.` : 'Tous les phares ont un prix.'];
 }
 
-export function texteListe(phares, avecRef = true, total = null) {
-  const lignes = [`France Bumper — commande phares — ${new Date().toLocaleDateString('fr-FR')}`, ''];
+export function texteListe(phares, avecRef = true, total = null, ref = '') {
+  const lignes = [`France Bumper — commande phares${ref ? ` — Réf. ${ref}` : ''} — ${new Date().toLocaleDateString('fr-FR')}`, ''];
   if (total) lignes.push(...lignesTotal(total), '');
   phares.forEach((p, i) => {
     const titre = [p.marque, p.modele].filter(Boolean).join(' ');
@@ -750,8 +762,8 @@ export function texteListe(phares, avecRef = true, total = null) {
   return lignes.join('\n').trim();
 }
 
-async function partagerListe(phares, setEtat, avecRef = true, total = null) {
-  const texte = texteListe(phares, avecRef, total);
+async function partagerListe(phares, setEtat, avecRef = true, total = null, ref = '') {
+  const texte = texteListe(phares, avecRef, total, ref);
   setEtat('Préparation des photos…');
   const fichiers = [];
   // Toutes les photos de chaque phare (face, arrière, fiche…), numérotées 1a, 1b, 1c…
@@ -819,7 +831,7 @@ const nbPdf = (n, dec) =>
 const eurPdf = (n) => `${nbPdf(n, 2)} €`;
 const yuanPdf = (n) => `${nbPdf(n, Number.isInteger(Number(n)) ? 0 : 2)} ¥`;
 
-async function listePdf(phares, setEtat, avecRef = true, prix = null, totalSeul = null) {
+async function listePdf(phares, setEtat, avecRef = true, prix = null, totalSeul = null, ref = '') {
   try {
     setEtat('Création du PDF…');
     const { jsPDF } = await import('jspdf');
@@ -840,7 +852,7 @@ async function listePdf(phares, setEtat, avecRef = true, prix = null, totalSeul 
       doc.text('BUMPER', marge + doc.getTextWidth('FRANCE ') + 1, 12);
       doc.setFont('helvetica', 'normal');
       doc.setFontSize(10);
-      doc.text(`Commande phares${prix ? ' avec prix' : ''} — ${date} — page ${page}`, L - marge, 12, { align: 'right' });
+      doc.text(`Commande phares${prix ? ' avec prix' : ''}${ref ? ` — Réf. ${ref}` : ''} — ${date} — page ${page}`, L - marge, 12, { align: 'right' });
     };
     let page = 1;
     entete(page);
@@ -969,7 +981,7 @@ async function listePdf(phares, setEtat, avecRef = true, prix = null, totalSeul 
       doc.text(ligneHors, marge, y + 14);
     }
     const blob = doc.output('blob');
-    const nom = `France-Bumper-commande-phares-${prix ? 'avec-prix-' : ''}${date.replace(/\//g, '-')}.pdf`;
+    const nom = `France-Bumper-commande-phares-${ref ? `${ref}-` : ''}${prix ? 'avec-prix-' : ''}${date.replace(/\//g, '-')}.pdf`;
     const fichier = new File([blob], nom, { type: 'application/pdf' });
     setEtat('');
     return { fichiers: [fichier], texte: null, titre: nom, pdf: true };

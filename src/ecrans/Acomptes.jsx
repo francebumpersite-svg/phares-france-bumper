@@ -5,6 +5,16 @@ import { useDonnees } from '../lib/donnees.jsx';
 import { supabase } from '../lib/supabase.js';
 import { changesEnCache, notreTaux, tauxEnCache } from '../lib/taux.js';
 import { Champ, Feuille, Segments, Vide } from '../composants/ui.jsx';
+import { refListe } from './Base.jsx';
+
+// « Réf. FB-0003 · 198 phares (111 modèles) »
+const nbPhares = (l) => (l?.phares || []).reduce((t, x) => t + (Number(x.qte) || 0), 0);
+const texteListe = (l) => {
+  if (!l) return '';
+  const n = nbPhares(l);
+  const m = (l.phares || []).length;
+  return `Réf. ${refListe(l.numero)} · ${n} phare${n > 1 ? 's' : ''} (${m} modèle${m > 1 ? 's' : ''})`;
+};
 
 const n2 = (v) => (v === '' || v == null || Number.isNaN(Number(v)) ? null : Math.round(Number(String(v).replace(',', '.')) * 100) / 100);
 const fmt = (v, dec = 2) => new Intl.NumberFormat('fr-FR', { minimumFractionDigits: dec, maximumFractionDigits: dec }).format(v || 0);
@@ -81,7 +91,10 @@ export default function Acomptes() {
   const [choix, setChoix] = useState(null); // mode « supprimer plusieurs » : Set des commandes cochées
 
   async function charger() {
-    const { data, error } = await supabase.from('commandes_fournisseur').select('*, versements:versements_fournisseur(*)').order('cree_le', { ascending: false });
+    const { data, error } = await supabase
+      .from('commandes_fournisseur')
+      .select('*, versements:versements_fournisseur(*), liste:listes_commande(id, numero, nom, cree_le, phares)')
+      .order('cree_le', { ascending: false });
     if (error) return setErreur(error.message);
     setErreur('');
     setCommandes(
@@ -175,6 +188,7 @@ export default function Acomptes() {
                       Reste {[x.b.resteRmb != null ? yuan(x.b.resteRmb) : null, x.b.resteEur != null ? euro(x.b.resteEur) : null].filter(Boolean).join(' · ') || '— (total à saisir)'}
                     </span>
                   )}
+                  {x.liste && <span className="pastille" style={{ fontWeight: 700 }}>{texteListe(x.liste)}</span>}
                   <span className="pastille">
                     {x.versements.length} versement{x.versements.length > 1 ? 's' : ''}
                     {x.versements.length ? ` · dernier le ${dateFr(x.versements[x.versements.length - 1].date)}` : ''}
@@ -248,15 +262,25 @@ function FicheCommande({ c, fournisseurs, onFermer, onEnregistre }) {
   const [rmb, setRmb] = useState(c?.total_rmb != null ? String(c.total_rmb) : '');
   const [eur, setEur] = useState(c?.total_eur != null ? String(c.total_eur) : '');
   const [note, setNote] = useState(c?.note || '');
+  const [listeId, setListeId] = useState(c?.liste_id || '');
+  const [listes, setListes] = useState([]);
   const [occupe, setOccupe] = useState(false);
   const [erreur, setErreur] = useState('');
+  useEffect(() => {
+    supabase
+      .from('listes_commande')
+      .select('id, numero, nom, cree_le, phares')
+      .order('numero', { ascending: false })
+      .limit(200)
+      .then(({ data }) => data && setListes(data));
+  }, []);
   const noms = useMemo(() => [...new Set(fournisseurs.map((f) => f.nom).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'fr')), [fournisseurs]);
 
   async function enregistrer() {
     if (!nom.trim()) return setErreur('Choisis ou tape le nom du fournisseur.');
     setOccupe(true);
     const f = fournisseurs.find((x) => x.nom === nom.trim());
-    const ligne = { fournisseur_nom: nom.trim(), fournisseur_id: f?.id || null, titre: titre.trim() || null, total_rmb: n2(rmb), total_eur: n2(eur), note: note.trim() || null };
+    const ligne = { fournisseur_nom: nom.trim(), fournisseur_id: f?.id || null, titre: titre.trim() || null, total_rmb: n2(rmb), total_eur: n2(eur), note: note.trim() || null, liste_id: listeId || null };
     const res = c ? await supabase.from('commandes_fournisseur').update(ligne).eq('id', c.id).select().single() : await supabase.from('commandes_fournisseur').insert(ligne).select().single();
     setOccupe(false);
     if (res.error) return setErreur(`Enregistrement impossible : ${res.error.message}`);
@@ -283,6 +307,17 @@ function FicheCommande({ c, fournisseurs, onFermer, onEnregistre }) {
       </Champ>
       <Champ label="Commande (facultatif)">
         <input value={titre} onChange={(e) => setTitre(e.target.value)} placeholder="Ex. phares BYD décembre, conteneur n°2…" />
+      </Champ>
+      <Champ label="Liste envoyée (référence)">
+        <select value={listeId} onChange={(e) => setListeId(e.target.value)}>
+          <option value="">— Aucune —</option>
+          {listes.map((l) => (
+            <option key={l.id} value={l.id}>
+              {texteListe(l)} · {new Date(l.cree_le).toLocaleDateString('fr-FR')}
+              {l.nom ? ` · ${l.nom}` : ''}
+            </option>
+          ))}
+        </select>
       </Champ>
       <div className="lab">Montant total de la commande</div>
       <DeuxMontants
@@ -364,6 +399,11 @@ function DetailCommande({ c, fournisseurs, onFermer, onChange }) {
   return (
     <Feuille titre={c.fournisseur_nom} onFermer={onFermer}>
       {c.titre && <div className="details">{c.titre}</div>}
+      {c.liste && (
+        <div className="bandeau" style={{ margin: '8px 0', fontWeight: 700 }}>
+          Liste envoyée : {texteListe(c.liste)}
+        </div>
+      )}
       {c.note && <div className="aide">{c.note}</div>}
 
       <div className="bloc" style={{ margin: '10px 0' }}>
@@ -410,6 +450,7 @@ function DetailCommande({ c, fournisseurs, onFermer, onChange }) {
                   {i + 1}. {dateFr(v.date)}
                   {v.note ? ` · ${v.note}` : ''}
                 </div>
+                {c.liste && <div style={{ fontSize: 12, color: 'var(--texte-2)' }}>{texteListe(c.liste)}</div>}
                 <div style={{ fontSize: 15, fontWeight: 700 }}>
                   {[v.montant_rmb != null ? yuan(v.montant_rmb) : null, v.montant_eur != null ? euro(v.montant_eur) : null].filter(Boolean).join(' · ')}
                 </div>
