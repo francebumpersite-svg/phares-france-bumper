@@ -441,7 +441,7 @@ function InfosPhare({ et, set }) {
 function Creation({ onAnnuler, onPret }) {
   const d = useDonnees();
   const [et, setEt] = useState(nouvelleEtiquette());
-  const [etape, setEtape] = useState('infos'); // infos | source | recadrage | taille | lecture
+  const [etape, setEtape] = useState('source'); // source | infos | recadrage | taille | lecture | verif
   const [fichier, setFichier] = useState(null);
   const [rogne, setRogne] = useState(null); // { canvas, chemin, op }
   const [largeur, setLargeur] = useState('');
@@ -505,21 +505,67 @@ function Creation({ onAnnuler, onPret }) {
       delete el.aDecouper;
     }
     const ajout = {};
-    if (analyse?.marque && !et.marque) {
-      const m = MARQUES_ETIQUETTE.find((x) => x.toLowerCase() === String(analyse.marque).toLowerCase().replace('mercedes-benz', 'mercedes'));
-      ajout.marque = m || String(analyse.marque);
+    const alertesInfos = [];
+    const norm = (x) => String(x || '').replace(/[\s.\-/]/g, '').toUpperCase();
+    const marqueLue = analyse?.marque ? MARQUES_ETIQUETTE.find((x) => norm(x) === norm(String(analyse.marque).replace(/-?benz/i, ''))) || String(analyse.marque) : null;
+    const refs = [...new Set([et.ref, analyse?.reference, ...(Array.isArray(analyse?.references) ? analyse.references : [])].map((r) => String(r || '').trim()).filter(Boolean))];
+    // 1. La référence est-elle déjà dans la base de phares ? (le plus fiable)
+    const refsN = refs.map(norm).filter((r) => r.length >= 5);
+    const base = (d.phares || []).find((p) => p.ref_oe && refsN.includes(norm(p.ref_oe)));
+    const source = { marque: null, modele: null };
+    const choisi = { marque: et.marque?.trim(), modele: et.modele?.trim() };
+    const dejaAlerte = new Set();
+    const garde = (champ, valeur, origine) => {
+      if (!valeur || ajout[champ] || dejaAlerte.has(champ)) return;
+      if (choisi[champ] && norm(choisi[champ]) !== norm(valeur) && !norm(valeur).includes(norm(choisi[champ])) && !norm(choisi[champ]).includes(norm(valeur))) {
+        dejaAlerte.add(champ);
+        alertesInfos.push(
+          champ === 'marque'
+            ? `Tu as choisi ${choisi.marque}, mais l’étiquette est une ${valeur}${origine === 'base' ? ' (d’après ta base de phares)' : ''}.`
+            : `Tu as choisi le modèle « ${choisi.modele} », mais ${origine === 'base' ? 'ta base de phares indique' : 'l’étiquette semble être'} « ${valeur} » : à vérifier.`
+        );
+        return; // on garde ce que tu as choisi, l'alerte te prévient
+      }
+      if (!et[champ]?.trim()) {
+        ajout[champ] = valeur;
+        if (champ in source) source[champ] = origine;
+      }
+    };
+    if (base) {
+      garde('marque', base.marque, 'base');
+      garde('modele', base.modele, 'base');
+      if (!et.annees?.trim() && base.annees) ajout.annees = base.annees;
+      if (!et.type_eclairage?.trim() && base.type_eclairage) ajout.type_eclairage = base.type_eclairage;
+      if (!et.ref?.trim() && base.ref_oe) ajout.ref = base.ref_oe;
     }
-    if (analyse?.reference && !et.ref) ajout.ref = String(analyse.reference);
-    if (analyse?.cote && !et.cote && ['gauche', 'droit'].includes(analyse.cote)) ajout.cote = analyse.cote;
+    // 2. Sinon, ce qui est lu ou déduit de l'étiquette
+    garde('marque', marqueLue, 'etiquette');
+    garde('modele', analyse?.modele ? String(analyse.modele) : null, 'proposition');
+    if (!et.annees?.trim() && !ajout.annees && analyse?.annees) ajout.annees = String(analyse.annees);
+    if (!et.type_eclairage?.trim() && !ajout.type_eclairage && analyse?.eclairage) ajout.type_eclairage = String(analyse.eclairage);
+    if (!et.ref?.trim() && !ajout.ref && analyse?.reference) ajout.ref = String(analyse.reference);
+    if (analyse?.cote && ['gauche', 'droit'].includes(analyse.cote)) {
+      if (et.cote && et.cote !== analyse.cote) alertesInfos.push(`Tu as choisi le côté ${et.cote}, mais l’étiquette indique ${analyse.cote}.`);
+      else if (!et.cote) ajout.cote = analyse.cote;
+    }
     if (['europe', 'conduite_droite', 'usa'].includes(analyse?.marche)) ajout.marche = analyse.marche;
-    const refs = [...new Set([ajout.ref || et.ref, ...(Array.isArray(analyse?.references) ? analyse.references : [])].map((r) => String(r || '').trim()).filter(Boolean))];
-    ajout.infos = { ...(et.infos || {}), refs: refs.filter((r) => r !== (ajout.ref || et.ref)), indices_marche: analyse?.indices_marche || null };
+    const refPrincipale = ajout.ref || et.ref;
+    ajout.infos = {
+      ...(et.infos || {}),
+      refs: refs.filter((r) => norm(r) !== norm(refPrincipale)),
+      indices_marche: analyse?.indices_marche || null,
+      marche_inconnu: analyse?.marche === 'inconnu',
+      source_modele: source.modele || (base ? 'base' : null),
+      phare_base: base?.id || null
+    };
     const textes = elements.filter((x) => x.type === 'texte').length;
     const nbCodes = elements.filter((x) => (x.type === 'datamatrix' || x.type === 'codebarre') && x.contenu).length;
     const aRemplir = elements.filter((x) => (x.type === 'datamatrix' || x.type === 'codebarre') && !x.contenu).length;
     setVerif({
       refs,
       ops,
+      alertes: alertesInfos,
+      base: !!base,
       et: {
         ...et,
         ...ajout,
@@ -573,19 +619,22 @@ function Creation({ onAnnuler, onPret }) {
 
       {etape === 'infos' && (
         <div className="bloc">
-          <h4>1. Le phare</h4>
+          <h4>Infos du phare (facultatif)</h4>
+          <div className="aide">Tout se remplit tout seul avec la photo. Ce que tu mets ici sert à vérifier : si l’étiquette ne correspond pas, tu auras une alerte.</div>
           <InfosPhare et={et} set={set} />
-          <button type="button" className="btn btn-rouge btn-plein" disabled={!et.marque?.trim()} onClick={() => setEtape('source')}>
-            Continuer
+          <button type="button" className="btn btn-rouge btn-plein" onClick={() => setEtape('source')}>
+            Continuer vers la photo
           </button>
-          {!et.marque?.trim() && <div className="aide">Choisis au moins la marque. Le reste peut être lu sur la photo.</div>}
         </div>
       )}
 
       {etape === 'source' && (
         <div className="bloc">
-          <h4>2. D’où part l’étiquette ?</h4>
-          <div className="lab">Photo de l’ancienne étiquette</div>
+          <h4>1. Photo de l’ancienne étiquette</h4>
+          <div className="aide">
+            La marque, le modèle, les années, le côté, l’éclairage et la référence se remplissent tout seuls.
+            {[et.marque, et.modele].some((x) => x?.trim()) && <strong> Tu as choisi : {[et.marque, et.modele].filter((x) => x?.trim()).join(' ')}.</strong>}
+          </div>
           <ChoixPhoto
             grand
             onFichier={(f) => {
@@ -633,14 +682,14 @@ function Creation({ onAnnuler, onPret }) {
             Partir d’une étiquette vide
           </button>
           <button type="button" className="lien-btn" onClick={() => setEtape('infos')}>
-            ‹ Retour
+            Indiquer la marque ou le modèle à la main (facultatif)
           </button>
         </div>
       )}
 
       {etape === 'taille' && rogne && (
         <div className="bloc">
-          <h4>3. Taille réelle de l’étiquette</h4>
+          <h4>2. Taille réelle de l’étiquette</h4>
           <img className="etq-photo" src={srcPhoto(rogne.chemin)} alt="Étiquette recadrée" />
           <div className="etq-qte">
             <span className="lab">Étiquette mal tournée ?</span>
@@ -682,41 +731,43 @@ function Creation({ onAnnuler, onPret }) {
 
       {etape === 'verif' && verif && (
         <div className="bloc">
-          <h4>4. Est-ce le bon phare ?</h4>
+          <h4>3. Est-ce le bon phare ?</h4>
+          {verif.alertes?.length > 0 && (
+            <div className="bandeau erreur etq-marche">
+              {verif.alertes.map((a) => (
+                <div key={a}>⚠️ {a}</div>
+              ))}
+            </div>
+          )}
           <AlerteMarche marche={verif.et.marche} indices={verif.et.infos?.indices_marche} />
-          <Champ label="Référence principale (lue sur l’étiquette)">
-            <input
-              className="etq-ref-saisie"
-              value={verif.et.ref || ''}
-              onChange={(e) => setVerif((v) => ({ ...v, et: { ...v.et, ref: e.target.value } }))}
-              autoCapitalize="characters"
-            />
-          </Champ>
+          {verif.et.infos?.marche_inconnu && (!verif.et.marche || verif.et.marche === 'europe') && (
+            <div className="bandeau attention">
+              ⚠️ Marché à vérifier : pas de marque d’homologation européenne (E dans un cercle) lue sur l’étiquette.
+              {verif.et.infos?.indices_marche ? ` ${verif.et.infos.indices_marche}.` : ''}
+            </div>
+          )}
+          <GrandCote cote={verif.et.cote} />
+          <div className={verif.base ? 'bandeau ok' : 'bandeau attention'}>
+            {verif.base
+              ? '✓ Référence trouvée dans ta base de phares : marque, modèle et années repris de ta base.'
+              : verif.et.modele
+                ? 'Modèle et années proposés d’après l’étiquette : vérifie avec Google avant d’imprimer.'
+                : 'Modèle non trouvé : vérifie avec Google et remplis-le si tu veux.'}
+          </div>
           <div className="lab">Vérifier sur Google</div>
           <BoutonsGoogle refs={[verif.et.ref, ...verif.refs]} />
-          {!verif.refs.length && !verif.et.ref && <div className="aide">Aucune référence lue : tape-la à la main ci-dessus.</div>}
-          <GrandCote cote={verif.et.cote} />
-          <Champ label="Côté">
-            <Segments
-              valeur={verif.et.cote || ''}
-              onChange={(v) => setVerif((x) => ({ ...x, et: { ...x.et, cote: v || null } }))}
-              options={[['', '—'], ['gauche', 'Gauche'], ['droit', 'Droit']]}
-              petit
-            />
-          </Champ>
-          <Champ label="Marché du phare">
-            <Segments
-              valeur={verif.et.marche || 'europe'}
-              onChange={(v) => setVerif((x) => ({ ...x, et: { ...x.et, marche: v } }))}
-              options={Object.entries(MARCHES).map(([k, v]) => [k, k === 'conduite_droite' ? 'Conduite à droite' : v])}
-              petit
-            />
-          </Champ>
-          <button type="button" className="btn btn-rouge btn-plein" onClick={() => onPret(verif.et, verif.ops)}>
+          {!verif.refs.length && !verif.et.ref && <div className="aide">Aucune référence lue : tape-la à la main ci-dessous.</div>}
+          <InfosPhare et={verif.et} set={(c) => setVerif((x) => ({ ...x, et: { ...x.et, ...c } }))} />
+          <button type="button" className="btn btn-rouge btn-plein" disabled={!verif.et.marque?.trim()} onClick={() => onPret(verif.et, verif.ops)}>
             C’est le bon phare, continuer
           </button>
-          <button type="button" className="lien-btn" onClick={onAnnuler}>
-            Ce n’est pas le bon phare : annuler
+          {!verif.et.marque?.trim() && <div className="aide">Choisis la marque pour continuer.</div>}
+          <button
+            type="button"
+            className="btn btn-plein etq-annuler"
+            onClick={() => window.confirm('Ce n’est pas le bon phare ? L’étiquette ne sera pas créée.') && onAnnuler()}
+          >
+            ✕ Pas le bon phare / modèle : annuler
           </button>
         </div>
       )}

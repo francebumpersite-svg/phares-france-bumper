@@ -11,8 +11,11 @@ x et y = coin haut-gauche, l = largeur, h = hauteur (0,0 = coin haut-gauche de l
 Réponds UNIQUEMENT avec un objet JSON (sans texte autour, sans balises) :
 {
   "marque": "marque du véhicule si on la reconnaît (logo ou référence), sinon null",
+  "modele": "modèle du véhicule si tu peux le déduire (code châssis écrit sur l'étiquette, ex. F48 LCI → X1 F48 LCI ; W205 → Classe C W205 ; ou d'après la référence si tu la connais), sinon null",
+  "annees": "années de production probables de ce phare (ex. 2019-2022), sinon null",
+  "eclairage": "LED, Xénon, Halogène ou null (marquages : LED → LED ; D1S/D2S/D3S/D5S/D8S → Xénon ; H1/H4/H7/H11/HB3/H15 → Halogène)",
   "reference": "référence principale du phare telle qu'écrite (ex. A117 906 99 00, 7 182 150-01, 5G0 941 006), sinon null",
-  "cote": "gauche, droit ou null (links/left/L/LH = gauche, rechts/right/R/RH = droit)",
+  "cote": "gauche, droit ou null (links/left/L/LH/G = gauche, rechts/right/R/RH/D = droit ; attention LHD/RHD = sens de conduite, pas le côté)",
   "references": ["toutes les références de pièce écrites sur l'étiquette (constructeur et fabricant), telles qu'écrites"],
   "marche": "europe, conduite_droite, usa ou inconnu",
   "indices_marche": "en quelques mots, les marquages qui montrent le marché (ex. « DOT et SAE, pas de E dans un cercle »), sinon null",
@@ -37,7 +40,9 @@ Marché du phare, d'après les marquages :
 - "usa" si on voit DOT, SAE, FMVSS ou des codes de faisceau américains sans marque E dans un cercle ;
 - "conduite_droite" si les marquages montrent un phare pour circulation à gauche (Royaume-Uni, Irlande, Japon…) :
   flèche horizontale pointant vers la droite près de l'homologation, ou mentions RHD, UK, LHT ;
-- "europe" si la marque E dans un cercle est là sans indice de conduite à droite (une double flèche ↔ = réglable, donc europe) ;
+- "europe" si la marque E dans un cercle est là sans indice de conduite à droite (une double flèche ↔ = réglable, une flèche ← seule ou la mention LHD = conduite à gauche, donc europe) ;
+- mention RHD = "conduite_droite" ; mention LHD = "europe" (sauf marquages USA) ;
+- un marquage CCC (Chine) sans marque E visible : "inconnu", et l'écrire dans indices_marche ;
 - "inconnu" si on ne peut pas savoir.`;
 
 const CONSIGNE_SENS = `Cette photo montre une étiquette collée sur un phare de voiture. Elle est peut-être à l'envers ou couchée.
