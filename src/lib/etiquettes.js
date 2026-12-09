@@ -532,7 +532,23 @@ function homographie(dst, src) {
   return h ? [...h, 1] : null;
 }
 
-export function redresser(source, coins, max = 2200) {
+// Remet les 4 points dans l'ordre haut-gauche, haut-droit, bas-droit, bas-gauche,
+// quel que soit l'ordre où on les a posés (sinon l'étiquette sort à l'envers, comme dans un miroir)
+export function ordonnerCoins(coins) {
+  const cx = coins.reduce((s, c) => s + c.x, 0) / 4;
+  const cy = coins.reduce((s, c) => s + c.y, 0) / 4;
+  // Tri par angle autour du centre (sens des aiguilles d'une montre, l'axe y allant vers le bas)
+  const tries = [...coins].sort((a, b) => Math.atan2(a.y - cy, a.x - cx) - Math.atan2(b.y - cy, b.x - cx));
+  // Point de départ : celui en haut à gauche (plus petite somme x + y)
+  let i0 = 0;
+  tries.forEach((c, i) => {
+    if (c.x + c.y < tries[i0].x + tries[i0].y) i0 = i;
+  });
+  return [0, 1, 2, 3].map((k) => tries[(i0 + k) % 4]);
+}
+
+export function redresser(source, coinsBruts, max = 2200) {
+  const coins = ordonnerCoins(coinsBruts);
   const w0 = source.width;
   const h0 = source.height;
   const P = coins.map((c) => [c.x * w0, c.y * h0]);
@@ -984,10 +1000,13 @@ export async function orienterEtiquette(canvas) {
     const votes = [0, 0, 0, 0];
     for (const r of res) {
       if (!r.isValid || !r.text) continue;
+      // Les codes carrés (DataMatrix) sont souvent imprimés tournés par rapport au texte de l'étiquette
+      // (ex. étiquettes Valeo BMW) : on ne s'en sert pas pour décider du sens, seulement des codes-barres
+      if (r.format === 'DataMatrix') continue;
       const p = r.position;
       const ang = (Math.atan2(p.topRight.y - p.topLeft.y, p.topRight.x - p.topLeft.x) * 180) / Math.PI;
       const q = ((Math.round(ang / 90) % 4) + 4) % 4; // 0 droit, 1 couché vers le bas, 2 à l'envers, 3 couché vers le haut
-      votes[q] += Math.hypot(p.topRight.x - p.topLeft.x, p.topRight.y - p.topLeft.y) * (r.format === 'DataMatrix' ? 0.5 : 1);
+      votes[q] += Math.hypot(p.topRight.x - p.topLeft.x, p.topRight.y - p.topLeft.y);
     }
     let q = 0;
     for (let i = 1; i < 4; i++) if (votes[i] > votes[q]) q = i;
