@@ -446,6 +446,12 @@ function Creation({ onAnnuler, onPret }) {
   const [rogne, setRogne] = useState(null); // { canvas, chemin, op }
   const [largeur, setLargeur] = useState('');
   const [hauteur, setHauteur] = useState('');
+  const [unite, setUnite] = useState('cm'); // le mètre ruban de l'atelier est en cm
+  const enMm = (v) => {
+    const n = nombreOuNull(v);
+    return n ? n * (unite === 'cm' ? 10 : 1) : null;
+  };
+  const depuisMm = (mm) => String(arrondi(unite === 'cm' ? mm / 10 : mm, unite === 'cm' ? 0.05 : 0.5)).replace('.', ',');
   const [message, setMessage] = useState('');
   const [modele, setModele] = useState('');
   const [verif, setVerif] = useState(null); // { et, ops, refs }
@@ -455,15 +461,16 @@ function Creation({ onAnnuler, onPret }) {
   async function garderRogne(canvas) {
     const r = await d.preparerBlob(await canvasEnBlob(canvas, 'image/jpeg', 0.88), 'jpg', 'image/jpeg');
     setRogne({ canvas, chemin: r.chemin, op: r.op });
-    const W = nombreOuNull(largeur) || 90;
-    setLargeur(String(W));
-    setHauteur(String(arrondi((W * canvas.height) / canvas.width, 0.5)));
+    // Pas de taille inventée : la personne mesure. Si la largeur est déjà tapée, on recalcule la hauteur.
+    const W = enMm(largeur);
+    if (W) setHauteur(depuisMm((W * canvas.height) / canvas.width));
   }
 
   async function lire() {
-    const W = nombreOuNull(largeur);
-    const H = nombreOuNull(hauteur);
-    if (!W || !H) return setMessage('Mets la largeur et la hauteur de l’étiquette en mm (mesure l’ancienne avec une règle).');
+    const W = enMm(largeur);
+    const H = enMm(hauteur);
+    if (!W || !H) return setMessage('Mesure la largeur de l’ancienne étiquette avec le mètre et tape-la ci-dessus.');
+    if (W < 10 || W > 300 || H < 5 || H > 300) return setMessage(`Taille bizarre (${arrondi(W)} × ${arrondi(H)} mm) : vérifie l’unité (cm ou mm).`);
     setEtape('lecture');
     setMessage('Lecture des codes…');
     const ops = [rogne.op];
@@ -702,25 +709,50 @@ function Creation({ onAnnuler, onPret }) {
               </button>
             </div>
           </div>
-          <div className="aide">Mesure l’ancienne étiquette avec une règle. La hauteur se calcule toute seule d’après la photo, corrige-la si besoin.</div>
+          <div className="aide">
+            <strong>Mesure la largeur de l’ancienne étiquette avec le mètre</strong> (d’un bord à l’autre) et tape-la. La hauteur se calcule toute seule d’après la photo.
+          </div>
+          <Segments
+            valeur={unite}
+            onChange={(u) => {
+              const W = enMm(largeur);
+              const H = enMm(hauteur);
+              setUnite(u);
+              const conv = (mm) => String(arrondi(u === 'cm' ? mm / 10 : mm, u === 'cm' ? 0.05 : 0.5)).replace('.', ',');
+              if (W) setLargeur(conv(W));
+              if (H) setHauteur(conv(H));
+            }}
+            options={[
+              ['cm', 'En cm'],
+              ['mm', 'En mm']
+            ]}
+            petit
+          />
           <div className="deux">
-            <Champ label="Largeur (mm)">
+            <Champ label={`Largeur (${unite})`}>
               <input
                 inputMode="decimal"
                 value={largeur}
+                placeholder={unite === 'cm' ? 'ex. 6' : 'ex. 60'}
+                autoFocus
                 onChange={(e) => {
                   setLargeur(e.target.value);
-                  const W = nombreOuNull(e.target.value);
-                  if (W) setHauteur(String(arrondi((W * rogne.canvas.height) / rogne.canvas.width, 0.5)));
+                  const W = enMm(e.target.value);
+                  if (W) setHauteur(depuisMm((W * rogne.canvas.height) / rogne.canvas.width));
                 }}
               />
             </Champ>
-            <Champ label="Hauteur (mm)">
-              <input inputMode="decimal" value={hauteur} onChange={(e) => setHauteur(e.target.value)} />
+            <Champ label={`Hauteur (${unite})`}>
+              <input inputMode="decimal" value={hauteur} placeholder="calculée" onChange={(e) => setHauteur(e.target.value)} />
             </Champ>
           </div>
+          {enMm(largeur) && enMm(hauteur) && (
+            <div className="aide">
+              Soit {String(arrondi(enMm(largeur), 0.5)).replace('.', ',')} × {String(arrondi(enMm(hauteur), 0.5)).replace('.', ',')} mm
+            </div>
+          )}
           {message && <div className="bandeau attention">{message}</div>}
-          <button type="button" className="btn btn-rouge btn-plein" onClick={lire}>
+          <button type="button" className="btn btn-rouge btn-plein" onClick={lire} disabled={!enMm(largeur) || !enMm(hauteur)}>
             Lire l’étiquette
           </button>
           <button type="button" className="lien-btn" onClick={() => setEtape('recadrage')}>
@@ -1051,6 +1083,25 @@ function Editeur({ initial, opsDepart, onAnnuler, onEnregistrer }) {
   const [erreur, setErreur] = useState('');
   const [occupe, setOccupe] = useState(false);
   const [zoom, setZoom] = useState(1);
+  const [adapter, setAdapter] = useState(true);
+
+  // Nouvelle taille : avec « adapter », on garde les proportions et on met tout le contenu à l'échelle
+  function changerTaille(champ, v) {
+    if (!(v > 0)) return;
+    setEt((x) => {
+      if (!adapter) return { ...x, [champ]: v };
+      const ancien = Number(x[champ]) || v;
+      const k = v / ancien;
+      if (!Number.isFinite(k) || k <= 0 || k === 1) return { ...x, [champ]: v };
+      const e = (n) => (n == null ? n : arrondi(Number(n) * k, 0.001));
+      return {
+        ...x,
+        largeur_mm: arrondi((Number(x.largeur_mm) || 0) * k, 0.01),
+        hauteur_mm: arrondi((Number(x.hauteur_mm) || 0) * k, 0.01),
+        elements: (x.elements || []).map((el) => ({ ...el, x: e(el.x), y: e(el.y), l: e(el.l), h: e(el.h), t: e(el.t), d: e(el.d), r: e(el.r), ep: e(el.ep) }))
+      };
+    });
+  }
   const svg = useRef(null);
   const zoneRef = useRef(null);
   const glisse = useRef(null);
@@ -1470,9 +1521,16 @@ function Editeur({ initial, opsDepart, onAnnuler, onEnregistrer }) {
 
       <div className="bloc">
         <h4>Taille de l’étiquette</h4>
+        <div className="etq-ligne">
+          <span>Adapter tout le contenu (garder les proportions)</span>
+          <Interrupteur actif={adapter} onChange={setAdapter} label="Adapter le contenu à la taille" />
+        </div>
         <div className="deux">
-          <Pas label="Largeur" valeur={et.largeur_mm} pas={0.5} min={5} max={300} onChange={(v) => set({ largeur_mm: v })} />
-          <Pas label="Hauteur" valeur={et.hauteur_mm} pas={0.5} min={5} max={300} onChange={(v) => set({ hauteur_mm: v })} />
+          <Pas label="Largeur" valeur={et.largeur_mm} pas={0.5} min={5} max={300} onChange={(v) => changerTaille('largeur_mm', v)} />
+          <Pas label="Hauteur" valeur={et.hauteur_mm} pas={0.5} min={5} max={300} onChange={(v) => changerTaille('hauteur_mm', v)} />
+        </div>
+        <div className="aide">
+          {adapter ? 'Changer la largeur change aussi la hauteur, et tous les textes, codes et logos sont agrandis ou réduits avec.' : 'Seul le cadre de l’étiquette change : les éléments restent à leur place.'}
         </div>
         <div className="aide">Rouleau Brother DK-22211 : 29 mm de large. Pour une étiquette plus haute, prends le rouleau de 62 mm (DK-22212).</div>
       </div>
