@@ -1031,3 +1031,25 @@ export function quartDeTour(canvas, deg) {
   ctx.drawImage(canvas, -canvas.width / 2, -canvas.height / 2);
   return c;
 }
+
+// Met tous les éléments à l'échelle (k = nouvelle largeur / ancienne largeur)
+export function mettreAEchelle(elements, k) {
+  const e = (n) => (n == null ? n : Math.round(Number(n) * k * 1000) / 1000);
+  return (elements || []).map((el) => ({ ...el, x: e(el.x), y: e(el.y), l: e(el.l), h: e(el.h), t: e(el.t), d: e(el.d), r: e(el.r), ep: e(el.ep) }));
+}
+
+// Tailles déjà utilisées pour une marque, les plus proches de la forme (hauteur / largeur) en premier
+export function taillesConnues(etiquettes, marque, ratio) {
+  const vues = new Map();
+  for (const e of etiquettes || []) {
+    if (marque && e.marque !== marque) continue;
+    const W = Number(e.largeur_mm);
+    const H = Number(e.hauteur_mm);
+    if (!(W > 0 && H > 0)) continue;
+    const cle = `${W}x${H}`;
+    if (vues.has(cle)) continue;
+    const ecart = ratio ? Math.abs(H / W - ratio) / ratio : 1;
+    vues.set(cle, { W, H, ecart, memeForme: ecart < 0.08, exemple: e });
+  }
+  return [...vues.values()].sort((a, b) => a.ecart - b.ecart);
+}

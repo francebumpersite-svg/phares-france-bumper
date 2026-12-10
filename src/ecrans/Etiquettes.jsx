@@ -24,6 +24,8 @@ import {
   imagesPourImpression,
   lireCodesCarres,
   logoNet,
+  mettreAEchelle,
+  taillesConnues,
   NIVEAUX_GRAS,
   niveauGras,
   nomFichier,
@@ -122,7 +124,8 @@ export default function Etiquettes() {
     setVue({ type: 'fiche', id: l.id });
   };
 
-  if (vue.type === 'creation') return <Creation onAnnuler={() => setVue({ type: 'liste' })} onPret={(et, ops) => setVue({ type: 'edition', et, ops })} />;
+  if (vue.type === 'creation')
+    return <Creation onAnnuler={() => setVue({ type: 'liste' })} onPret={(et, ops) => setVue({ type: 'edition', et, ops })} onOuvrir={(id) => setVue({ type: 'fiche', id })} />;
   if (vue.type === 'edition')
     return <Editeur initial={vue.et} opsDepart={vue.ops || []} onAnnuler={() => setVue(vue.et.id ? { type: 'fiche', id: vue.et.id } : { type: 'liste' })} onEnregistrer={enregistrer} />;
   if (vue.type === 'fiche') {
@@ -438,7 +441,7 @@ function InfosPhare({ et, set }) {
 }
 
 // ------------------------------------------------------------------ Création
-function Creation({ onAnnuler, onPret }) {
+function Creation({ onAnnuler, onPret, onOuvrir }) {
   const d = useDonnees();
   const [et, setEt] = useState(nouvelleEtiquette());
   const [etape, setEtape] = useState('source'); // source | infos | recadrage | taille | lecture | verif
@@ -467,10 +470,9 @@ function Creation({ onAnnuler, onPret }) {
   }
 
   async function lire() {
-    const W = enMm(largeur);
-    const H = enMm(hauteur);
-    if (!W || !H) return setMessage('Mesure la largeur de l’ancienne étiquette avec le mètre et tape-la ci-dessus.');
-    if (W < 10 || W > 300 || H < 5 || H > 300) return setMessage(`Taille bizarre (${arrondi(W)} × ${arrondi(H)} mm) : vérifie l’unité (cm ou mm).`);
+    // Taille provisoire de 100 mm de large : la vraie taille est choisie après la lecture, puis tout est mis à l'échelle
+    const W = 100;
+    const H = Math.round(((100 * rogne.canvas.height) / rogne.canvas.width) * 100) / 100;
     setEtape('lecture');
     setMessage('Lecture des codes…');
     const ops = [rogne.op];
@@ -568,9 +570,30 @@ function Creation({ onAnnuler, onPret }) {
     const textes = elements.filter((x) => x.type === 'texte').length;
     const nbCodes = elements.filter((x) => (x.type === 'datamatrix' || x.type === 'codebarre') && x.contenu).length;
     const aRemplir = elements.filter((x) => (x.type === 'datamatrix' || x.type === 'codebarre') && !x.contenu).length;
+    // Étiquette déjà faite pour cette référence ?
+    const existante = (d.etiquettes || []).find((e) => [e.ref, ...(e.infos?.refs || [])].some((r) => r && norm(r).length >= 5 && refsN.includes(norm(r))));
+    // Taille proposée : celle de l'étiquette existante, sinon une taille déjà utilisée pour cette marque avec la même forme
+    const marqueFinale = ajout.marque || et.marque;
+    const proches = taillesConnues(d.etiquettes, marqueFinale, H / W);
+    const prop = existante
+      ? { W: Number(existante.largeur_mm), H: Number(existante.hauteur_mm), source: 'existante' }
+      : proches[0]?.memeForme
+        ? { W: proches[0].W, H: proches[0].H, source: 'marque' }
+        : null;
+    if (prop) {
+      setLargeur(depuisMm(prop.W));
+      setHauteur(depuisMm(prop.H));
+    } else {
+      setLargeur('');
+      setHauteur('');
+    }
     setVerif({
       refs,
       ops,
+      existante,
+      tailleSource: prop?.source || null,
+      W0: W,
+      H0: H,
       alertes: alertesInfos,
       base: !!base,
       et: {
@@ -696,7 +719,7 @@ function Creation({ onAnnuler, onPret }) {
 
       {etape === 'taille' && rogne && (
         <div className="bloc">
-          <h4>2. Taille réelle de l’étiquette</h4>
+          <h4>2. Photo de l’étiquette</h4>
           <img className="etq-photo" src={srcPhoto(rogne.chemin)} alt="Étiquette recadrée" />
           <div className="etq-qte">
             <span className="lab">Étiquette mal tournée ?</span>
@@ -709,50 +732,8 @@ function Creation({ onAnnuler, onPret }) {
               </button>
             </div>
           </div>
-          <div className="aide">
-            <strong>Mesure la largeur de l’ancienne étiquette avec le mètre</strong> (d’un bord à l’autre) et tape-la. La hauteur se calcule toute seule d’après la photo.
-          </div>
-          <Segments
-            valeur={unite}
-            onChange={(u) => {
-              const W = enMm(largeur);
-              const H = enMm(hauteur);
-              setUnite(u);
-              const conv = (mm) => String(arrondi(u === 'cm' ? mm / 10 : mm, u === 'cm' ? 0.05 : 0.5)).replace('.', ',');
-              if (W) setLargeur(conv(W));
-              if (H) setHauteur(conv(H));
-            }}
-            options={[
-              ['cm', 'En cm'],
-              ['mm', 'En mm']
-            ]}
-            petit
-          />
-          <div className="deux">
-            <Champ label={`Largeur (${unite})`}>
-              <input
-                inputMode="decimal"
-                value={largeur}
-                placeholder={unite === 'cm' ? 'ex. 6' : 'ex. 60'}
-                autoFocus
-                onChange={(e) => {
-                  setLargeur(e.target.value);
-                  const W = enMm(e.target.value);
-                  if (W) setHauteur(depuisMm((W * rogne.canvas.height) / rogne.canvas.width));
-                }}
-              />
-            </Champ>
-            <Champ label={`Hauteur (${unite})`}>
-              <input inputMode="decimal" value={hauteur} placeholder="calculée" onChange={(e) => setHauteur(e.target.value)} />
-            </Champ>
-          </div>
-          {enMm(largeur) && enMm(hauteur) && (
-            <div className="aide">
-              Soit {String(arrondi(enMm(largeur), 0.5)).replace('.', ',')} × {String(arrondi(enMm(hauteur), 0.5)).replace('.', ',')} mm
-            </div>
-          )}
           {message && <div className="bandeau attention">{message}</div>}
-          <button type="button" className="btn btn-rouge btn-plein" onClick={lire} disabled={!enMm(largeur) || !enMm(hauteur)}>
+          <button type="button" className="btn btn-rouge btn-plein" onClick={lire}>
             Lire l’étiquette
           </button>
           <button type="button" className="lien-btn" onClick={() => setEtape('recadrage')}>
@@ -764,6 +745,16 @@ function Creation({ onAnnuler, onPret }) {
       {etape === 'verif' && verif && (
         <div className="bloc">
           <h4>3. Est-ce le bon phare ?</h4>
+          {verif.existante && (
+            <div className="bandeau ok etq-marche">
+              <strong>✓ Cette étiquette existe déjà</strong> ({[verif.existante.marque, verif.existante.modele, verif.existante.cote ? libelleCote(verif.existante.cote) : null].filter(Boolean).join(' · ')}). Pas besoin de la refaire ni de mesurer.
+              <div style={{ marginTop: 8 }}>
+                <button type="button" className="btn btn-noir" onClick={() => onOuvrir(verif.existante.id)}>
+                  Ouvrir et imprimer celle-là
+                </button>
+              </div>
+            </div>
+          )}
           {verif.alertes?.length > 0 && (
             <div className="bandeau erreur etq-marche">
               {verif.alertes.map((a) => (
@@ -790,10 +781,92 @@ function Creation({ onAnnuler, onPret }) {
           <BoutonsGoogle refs={[verif.et.ref, ...verif.refs]} />
           {!verif.refs.length && !verif.et.ref && <div className="aide">Aucune référence lue : tape-la à la main ci-dessous.</div>}
           <InfosPhare et={verif.et} set={(c) => setVerif((x) => ({ ...x, et: { ...x.et, ...c } }))} />
-          <button type="button" className="btn btn-rouge btn-plein" disabled={!verif.et.marque?.trim()} onClick={() => onPret(verif.et, verif.ops)}>
+
+          <h4 style={{ marginTop: 8 }}>Taille de l’étiquette</h4>
+          {verif.tailleSource === 'existante' && <div className="bandeau ok">Taille reprise de l’étiquette déjà enregistrée pour cette référence.</div>}
+          {verif.tailleSource === 'marque' && <div className="bandeau ok">Taille reprise d’une étiquette {verif.et.marque} de même forme : vérifie juste qu’elle est bonne.</div>}
+          {!verif.tailleSource && (
+            <div className="bandeau attention">
+              Première étiquette de cette forme : <strong>mesure la largeur une seule fois</strong> avec le mètre. Ensuite l’appli la retiendra.
+            </div>
+          )}
+          {(() => {
+            const tailles = taillesConnues(d.etiquettes, verif.et.marque, verif.H0 / verif.W0).slice(0, 6);
+            if (!tailles.length) return null;
+            return (
+              <div className="etq-symboles" role="group" aria-label="Tailles déjà utilisées">
+                {tailles.map((t) => (
+                  <button
+                    key={`${t.W}x${t.H}`}
+                    type="button"
+                    className={t.memeForme ? 'puce on' : 'puce'}
+                    onClick={() => {
+                      setLargeur(depuisMm(t.W));
+                      setHauteur(depuisMm(t.H));
+                    }}
+                    title={t.memeForme ? 'Même forme que cette étiquette' : 'Autre forme'}
+                  >
+                    {depuisMm(t.W)} × {depuisMm(t.H)} {unite}
+                  </button>
+                ))}
+              </div>
+            );
+          })()}
+          <Segments
+            valeur={unite}
+            onChange={(u) => {
+              const W = enMm(largeur);
+              const H = enMm(hauteur);
+              setUnite(u);
+              const conv = (mm) => String(arrondi(u === 'cm' ? mm / 10 : mm, u === 'cm' ? 0.05 : 0.5)).replace('.', ',');
+              if (W) setLargeur(conv(W));
+              if (H) setHauteur(conv(H));
+            }}
+            options={[
+              ['cm', 'En cm'],
+              ['mm', 'En mm']
+            ]}
+            petit
+          />
+          <div className="deux">
+            <Champ label={`Largeur (${unite})`}>
+              <input
+                inputMode="decimal"
+                value={largeur}
+                placeholder={unite === 'cm' ? 'ex. 6' : 'ex. 60'}
+                onChange={(e) => {
+                  setLargeur(e.target.value);
+                  const W = enMm(e.target.value);
+                  if (W) setHauteur(depuisMm((W * verif.H0) / verif.W0));
+                }}
+              />
+            </Champ>
+            <Champ label={`Hauteur (${unite})`}>
+              <input inputMode="decimal" value={hauteur} placeholder="calculée" onChange={(e) => setHauteur(e.target.value)} />
+            </Champ>
+          </div>
+          {enMm(largeur) && enMm(hauteur) && (
+            <div className="aide">
+              Soit {String(arrondi(enMm(largeur), 0.5)).replace('.', ',')} × {String(arrondi(enMm(hauteur), 0.5)).replace('.', ',')} mm
+            </div>
+          )}
+          {message && <div className="bandeau attention">{message}</div>}
+          <button
+            type="button"
+            className="btn btn-rouge btn-plein"
+            disabled={!verif.et.marque?.trim() || !enMm(largeur) || !enMm(hauteur)}
+            onClick={() => {
+              const Wr = enMm(largeur);
+              const Hr = enMm(hauteur);
+              if (Wr < 10 || Wr > 300 || Hr < 5 || Hr > 300) return setMessage(`Taille bizarre (${arrondi(Wr)} × ${arrondi(Hr)} mm) : vérifie l’unité (cm ou mm).`);
+              const k = Wr / verif.W0;
+              onPret({ ...verif.et, largeur_mm: arrondi(Wr, 0.1), hauteur_mm: arrondi(Hr, 0.1), elements: mettreAEchelle(verif.et.elements, k) }, verif.ops);
+            }}
+          >
             C’est le bon phare, continuer
           </button>
           {!verif.et.marque?.trim() && <div className="aide">Choisis la marque pour continuer.</div>}
+          {verif.et.marque?.trim() && (!enMm(largeur) || !enMm(hauteur)) && <div className="aide">Indique la taille de l’étiquette pour continuer.</div>}
           <button
             type="button"
             className="btn btn-plein etq-annuler"
