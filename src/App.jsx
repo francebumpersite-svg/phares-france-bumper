@@ -16,6 +16,7 @@ import Acomptes from './ecrans/Acomptes.jsx';
 import VenteVendeur from './ecrans/VenteVendeur.jsx';
 import Reglages from './ecrans/Reglages.jsx';
 import Homologation from './ecrans/Homologation.jsx';
+import Commande2 from './ecrans/Commande2.jsx';
 // Chargé seulement à l'ouverture de l'onglet (codes carrés : bibliothèque lourde)
 const Etiquettes = lazy(() => import('./ecrans/Etiquettes.jsx'));
 import PartageRecu, { lirePartage } from './composants/PartageRecu.jsx';
@@ -91,8 +92,10 @@ function Coque() {
     if (base.length) ajouter({ id: 'homologation', label: 'Homologation phares' });
     // Étiquettes de phares : administrateur, vendeurs, lecture seule (pas le collègue en Chine)
     if (['admin', 'vendeur', 'lecteur'].includes(role)) ajouter({ id: 'etiquettes', label: 'Étiquettes', classe: 'onglet-vert' });
-    // Ordre voulu en tête : Fournisseurs, Étiquettes, Commande phare, puis le reste
-    const tete = ['fournisseurs', 'etiquettes', 'commande'].map((id) => base.find((o) => o.id === id)).filter(Boolean);
+    // Commande 2 : seulement les phares des listes envoyées, à contrôler un par un
+    if (['admin', 'chine', 'lecteur'].includes(role)) ajouter({ id: 'commande2', label: 'Commande 2' });
+    // Ordre voulu en tête : Fournisseurs, Étiquettes, Commande phare, Commande 2, puis le reste
+    const tete = ['fournisseurs', 'etiquettes', 'commande', 'commande2'].map((id) => base.find((o) => o.id === id)).filter(Boolean);
     base = [...tete, ...base.filter((o) => !tete.includes(o))];
     return base;
   }, [role, reglages, acces, patron]);
@@ -263,6 +266,7 @@ function Coque() {
       {actif === 'base' && <Base mode="base" />}
       {actif === 'base2' && <Base mode="base2" />}
       {actif === 'commande' && <Base mode="commande" />}
+      {actif === 'commande2' && <Commande2 />}
       {actif === 'non_compatibles' && <Base mode="non_compatibles" />}
       {actif === 'ruptures' && <Ruptures />}
       {actif === 'meilleures_ventes' && <MeilleuresVentes />}

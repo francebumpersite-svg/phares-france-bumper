@@ -446,3 +446,10 @@ body:has(.voile, .visionneuse, .etq-plein) .haut-page { display: none; }
 .onglet.onglet-vert { background: #1f8a3b; border-color: #1f8a3b; color: #fff; font-weight: 700; }
 .onglet.onglet-vert[aria-selected='true'] { background: #156b2c; border-color: #156b2c; color: #fff; box-shadow: 0 0 0 3px rgba(21, 107, 44, 0.35); }
 .etq-annuler { border: 2px solid var(--rouge); color: var(--rouge-fonce); background: #fff; font-weight: 700; }
+
+/* Commande 2 */
+.commande2-barre { height: 6px; border-radius: 3px; background: var(--ligne); overflow: hidden; margin: -4px 0 10px; }
+.commande2-barre div { height: 100%; background: #1f8a3b; transition: width 0.3s; }
+.commande2-info { display: flex; gap: 8px; align-items: center; margin-top: 4px; font-size: 13px; }
+.commande2-ok { color: #156b2c; font-weight: 700; }
+.commande2-afaire { color: var(--rouge-fonce); font-weight: 600; }
