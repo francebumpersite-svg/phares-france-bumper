@@ -65,6 +65,8 @@ export default function PareChocs() {
   const [listes, setListes] = useState([]);
   const [stats, setStats] = useState({}); // indicateurs par fiche du site : rupture totale, best-seller
   const [seulRuptures, setSeulRuptures] = useState(false);
+  const [marqueVue, setMarqueVue] = useState(''); // '' = toutes les marques, sinon ex. 'audi'
+  const [choix, setChoix] = useState(null); // null = pas en mode sélection ; sinon Set des lignes cochées
 
   // Indicateurs (stock du modèle, best-sellers) : recalculés côté serveur au plus toutes les 6 h
   async function chargerStats(ids) {
@@ -156,16 +158,25 @@ export default function PareChocs() {
   }
 
   async function vider() {
-    if (!lignes?.length || !window.confirm(`Vider la liste (${lignes.length} modèle${lignes.length > 1 ? 's' : ''}) ? Les listes déjà envoyées restent dans l’historique.`)) return;
+    const a = (lignes || []).filter((l) => !marqueSel || memeMarque(l, marqueSel.cle));
+    if (
+      !a.length ||
+      !window.confirm(
+        `Vider la liste${suffixe} (${a.length} modèle${a.length > 1 ? 's' : ''}) ? Les listes déjà envoyées restent dans l’historique.`
+      )
+    )
+      return;
     const { error } = await supabase
       .from('pare_chocs_commande')
       .delete()
       .in(
         'id',
-        lignes.map((x) => x.id)
+        a.map((x) => x.id)
       );
     if (error) return window.alert(`Impossible : ${error.message}`);
-    setLignes([]);
+    const ids = new Set(a.map((x) => x.id));
+    setLignes((ls) => ls.filter((x) => !ids.has(x.id)));
+    setMarqueVue('');
   }
 
   // Préparer : enregistrer la liste (numéro FB-xxxx) puis fabriquer le texte ou le PDF
@@ -212,7 +223,28 @@ export default function PareChocs() {
     setEtat('');
   }
 
-  const t = useMemo(() => totaux(lignes || []), [lignes]);
+  const marques = useMemo(() => parMarque(lignes || []), [lignes]);
+  const marqueSel = marques.find((m) => m.cle === marqueVue) || null;
+  const vues = useMemo(() => (lignes || []).filter((l) => !marqueSel || memeMarque(l, marqueSel.cle)), [lignes, marqueSel]);
+  const t = useMemo(() => totaux(vues), [vues]);
+  const suffixe = marqueSel ? ` ${marqueSel.nom}` : '';
+
+  async function supprimerChoix() {
+    const ids = [...(choix || [])];
+    if (!ids.length) return;
+    if (!window.confirm(`Supprimer ${ids.length} pare-choc${ids.length > 1 ? 's' : ''} de la liste ?`)) return;
+    const { error } = await supabase.from('pare_chocs_commande').delete().in('id', ids);
+    if (error) return window.alert(`Suppression impossible : ${error.message}`);
+    setLignes((ls) => ls.filter((x) => !choix.has(x.id)));
+    setChoix(null);
+  }
+  const cocher = (id) =>
+    setChoix((c) => {
+      const n = new Set(c);
+      if (n.has(id)) n.delete(id);
+      else n.add(id);
+      return n;
+    });
 
   return (
     <>
@@ -329,11 +361,42 @@ export default function PareChocs() {
 
         {lignes && lignes.length > 0 && (
           <>
+            {marques.length > 0 && (
+              <div className="puces" style={{ flexWrap: 'wrap', marginBottom: 10 }}>
+                <button
+                  type="button"
+                  className={!marqueSel ? 'puce on' : 'puce'}
+                  style={{ height: 'auto', minHeight: 38, padding: '6px 14px' }}
+                  onClick={() => {
+                    setMarqueVue('');
+                    setChoix(null);
+                  }}
+                >
+                  Toutes ({(lignes || []).reduce((s, x) => s + (Number(x.quantite) || 0), 0)})
+                </button>
+                {marques.map((m) => (
+                  <button
+                    key={m.cle}
+                    type="button"
+                    className={marqueSel?.cle === m.cle ? 'puce on' : 'puce'}
+                    style={{ height: 'auto', minHeight: 38, padding: '6px 14px', fontWeight: 800 }}
+                    onClick={() => {
+                      setMarqueVue(m.cle);
+                      setChoix(null);
+                    }}
+                  >
+                    {m.nom} ({m.total})
+                  </button>
+                ))}
+              </div>
+            )}
             <div className="bloc" style={{ marginBottom: 10 }}>
               <div className="lab">
-                {t.nb} pare-choc{t.nb > 1 ? 's' : ''} à commander · {lignes.length} modèle{lignes.length > 1 ? 's' : ''}
+                {marqueSel ? `${marqueSel.nom} : ` : ''}
+                {t.nb} pare-choc{t.nb > 1 ? 's' : ''} à commander · {vues.length} modèle{vues.length > 1 ? 's' : ''}
+                {marqueSel ? ` (${marqueSel.avant} avant · ${marqueSel.arriere} arrière)` : ''}
               </div>
-              {t.sansRmb < lignes.length || t.sansEur < lignes.length ? (
+              {t.sansRmb < vues.length || t.sansEur < vues.length ? (
                 <div
                   style={{
                     display: 'flex',
@@ -351,7 +414,7 @@ export default function PareChocs() {
                   Pas encore de prix : ajoute-les dans chaque pare-choc (Modifier) pour voir le total.
                 </div>
               )}
-              {(t.sansRmb > 0 || t.sansEur > 0) && (t.sansRmb < lignes.length || t.sansEur < lignes.length) && (
+              {(t.sansRmb > 0 || t.sansEur > 0) && (t.sansRmb < vues.length || t.sansEur < vues.length) && (
                 <div className="aide" style={{ margin: '4px 0 0' }}>
                   Lignes sans prix pas comptées : {Math.max(t.sansRmb, t.sansEur)}.
                 </div>
@@ -365,17 +428,17 @@ export default function PareChocs() {
               </div>
             </div>
             <div className="deux" style={{ marginBottom: 10 }}>
-              <button type="button" className="btn" onClick={() => preparer(false)} disabled={!!etat}>
-                {etat || 'Envoyer la liste'}
+              <button type="button" className="btn" onClick={() => preparer(false, marqueSel)} disabled={!!etat}>
+                {etat || `Envoyer la liste${suffixe}`}
               </button>
-              <button type="button" className="btn btn-noir" onClick={() => preparer(true)} disabled={!!etat}>
-                {etat || 'Liste en PDF'}
+              <button type="button" className="btn btn-noir" onClick={() => preparer(true, marqueSel)} disabled={!!etat}>
+                {etat || `PDF${suffixe}`}
               </button>
             </div>
-            {parMarque(lignes).length > 0 && (
+            {!marqueSel && marques.length > 1 && (
               <div className="bloc" style={{ marginBottom: 10 }}>
                 <div className="lab">Par marque (pour envoyer à des fournisseurs différents)</div>
-                {parMarque(lignes).map((m) => (
+                {marques.map((m) => (
                   <div key={m.cle} style={{ padding: '8px 0', borderTop: '1px solid var(--bord, #eee)' }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 8 }}>
                       <strong style={{ fontSize: 16 }}>{m.nom}</strong>
@@ -399,8 +462,29 @@ export default function PareChocs() {
           </>
         )}
 
+        {vues.length > 0 && (
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 10 }}>
+            {!choix ? (
+              <button type="button" className="btn" style={{ height: 38, fontSize: 13 }} onClick={() => setChoix(new Set())}>
+                ☑️ Sélectionner pour supprimer
+              </button>
+            ) : (
+              <>
+                <button type="button" className="btn" style={{ height: 38, fontSize: 13 }} onClick={() => setChoix(choix.size === vues.length ? new Set() : new Set(vues.map((x) => x.id)))}>
+                  {choix.size === vues.length ? 'Tout décocher' : `Tout cocher${suffixe}`}
+                </button>
+                <button type="button" className="btn btn-danger" style={{ height: 38, fontSize: 13 }} disabled={!choix.size} onClick={supprimerChoix}>
+                  Supprimer ({choix.size})
+                </button>
+                <button type="button" className="btn" style={{ height: 38, fontSize: 13 }} onClick={() => setChoix(null)}>
+                  Annuler
+                </button>
+              </>
+            )}
+          </div>
+        )}
         <div className="liste">
-          {trierParPosition(lignes || []).map((l, i, tri) => (
+          {trierParPosition(vues).map((l, i, tri) => (
             <div key={l.id} style={{ display: 'contents' }}>
               {(i === 0 || (tri[i - 1].position === 'arriere') !== (l.position === 'arriere')) && (
                 <div
@@ -422,10 +506,16 @@ export default function PareChocs() {
                   {titreMarque(l)} ({nbMarque(tri, l)})
                 </div>
               )}
-              <div className="carte" style={{ display: 'block' }}>
+              <div className="carte" style={{ display: 'block', outline: choix?.has(l.id) ? '3px solid #e03131' : 'none' }}>
+                {choix && (
+                  <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 700, marginBottom: 6 }}>
+                    <input type="checkbox" checked={choix.has(l.id)} onChange={() => cocher(l.id)} style={{ width: 22, height: 22 }} />
+                    {choix.has(l.id) ? 'Coché pour suppression' : 'Cocher'}
+                  </label>
+                )}
                 <button
                   type="button"
-                  onClick={() => setEdite(l)}
+                  onClick={() => (choix ? cocher(l.id) : setEdite(l))}
                   style={{
                     all: 'unset',
                     cursor: 'pointer',
@@ -482,9 +572,9 @@ export default function PareChocs() {
           ))}
         </div>
         {lignes && !lignes.length && <Vide titre="Liste vide" texte="Cherche un pare-choc du site en haut (ex. « clio 5 avant »), ou ajoute-le à la main." />}
-        {lignes && lignes.length > 0 && (
+        {vues.length > 0 && !choix && (
           <button type="button" className="btn btn-plein" style={{ marginTop: 14 }} onClick={vider}>
-            Vider la liste
+            Vider la liste{suffixe}
           </button>
         )}
       </main>
