@@ -188,8 +188,25 @@ export function datesAnnee(txt) {
   return null;
 }
 
-// Avant d'abord, puis arrière (l'ordre d'ajout est gardé dans chaque groupe)
-export const trierParPosition = (lignes) => [...lignes.filter((l) => l.position !== 'arriere'), ...lignes.filter((l) => l.position === 'arriere')];
+// Rangement de la liste : avant d'abord, puis arrière ; dans chaque groupe par marque, puis modèle,
+// puis génération et phase dans l'ordre des années (ex. Audi A3 8P phase 1, 8P phase 2, 8V phase 1, 8V phase 2).
+const sansAccent = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+const moisAn = (t) => {
+  const m = String(t || '').match(/(\d{1,2})\/(\d{4})/);
+  return m ? Number(m[2]) * 100 + Number(m[1]) : null;
+};
+// Nom du modèle sans la génération : « A3 », « Clio », « Classe A », « Série 3 »…
+const nomModele = (modele) => {
+  const mots = sansAccent(modele).replace(/[()]/g, ' ').split(/\s+/).filter(Boolean);
+  if (!mots.length) return '';
+  return /^(classe|serie|range|land|grand|rav|c-?max)$/.test(mots[0]) && mots[1] ? `${mots[0]} ${mots[1]}` : mots[0];
+};
+const comparer = (a, b) =>
+  sansAccent(a.marque).localeCompare(sansAccent(b.marque), 'fr') ||
+  nomModele(a.modele).localeCompare(nomModele(b.modele), 'fr', { numeric: true }) ||
+  (moisAn(a.debut) != null && moisAn(b.debut) != null ? moisAn(a.debut) - moisAn(b.debut) : 0) ||
+  sansAccent(a.modele).localeCompare(sansAccent(b.modele), 'fr', { numeric: true });
+export const trierParPosition = (lignes) => [...lignes.filter((l) => l.position !== 'arriere').sort(comparer), ...lignes.filter((l) => l.position === 'arriere').sort(comparer)];
 
 export function texteListe(lignesBrutes, { prix = false, ref = '' } = {}) {
   const lignes = trierParPosition(lignesBrutes);
