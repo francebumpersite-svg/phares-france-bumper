@@ -8,6 +8,8 @@ import { refListe } from '../lib/outils.js';
 import {
   OPTIONS,
   datesAnnee,
+  memeMarque,
+  parMarque,
   cleMarque,
   nbMarque,
   titreMarque,
@@ -167,8 +169,9 @@ export default function PareChocs() {
   }
 
   // Préparer : enregistrer la liste (numéro FB-xxxx) puis fabriquer le texte ou le PDF
-  async function preparer(pdf) {
-    const envoi = lignes || [];
+  // marque = null : toute la liste ; sinon seulement cette marque (ex. « audi »), pour un fournisseur à part
+  async function preparer(pdf, marque = null) {
+    const envoi = (lignes || []).filter((l) => !marque || memeMarque(l, marque.cle));
     if (!envoi.length) return;
     setEtat('Enregistrement…');
     const copie = envoi.map((l) => ({ ...l, qte: l.quantite }));
@@ -178,7 +181,8 @@ export default function PareChocs() {
         type: pdf ? 'pdf' : 'liste',
         avec_ref: true,
         phares: copie,
-        categorie: 'pare_chocs'
+        categorie: 'pare_chocs',
+        nom: marque ? marque.nom : null
       })
       .select()
       .single();
@@ -188,16 +192,17 @@ export default function PareChocs() {
       setEtat(pdf ? 'Création du PDF…' : 'Préparation…');
       const p = pdf
         ? {
-            fichiers: [await pdfListe(envoi, { prix: avecPrix, ref })],
+            fichiers: [await pdfListe(envoi, { prix: avecPrix, ref, marque: marque?.nom })],
             texte: null,
             pdf: true
           }
         : {
             fichiers: [],
-            texte: texteListe(envoi, { prix: avecPrix, ref }),
+            texte: texteListe(envoi, { prix: avecPrix, ref, marque: marque?.nom }),
             pdf: false
           };
-      p.titre = pdf ? p.fichiers[0].name : 'Commande pare-chocs';
+      p.titre = pdf ? p.fichiers[0].name : `Commande pare-chocs${marque ? ` ${marque.nom}` : ''}`;
+      p.marque = marque?.nom || '';
       setPret({ ...p, idListe: liste?.id, ref, nb: envoi.length });
       if (liste) setListes((ls) => [liste, ...ls]);
     } catch (e) {
@@ -367,6 +372,30 @@ export default function PareChocs() {
                 {etat || 'Liste en PDF'}
               </button>
             </div>
+            {parMarque(lignes).length > 0 && (
+              <div className="bloc" style={{ marginBottom: 10 }}>
+                <div className="lab">Par marque (pour envoyer à des fournisseurs différents)</div>
+                {parMarque(lignes).map((m) => (
+                  <div key={m.cle} style={{ padding: '8px 0', borderTop: '1px solid var(--bord, #eee)' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 8 }}>
+                      <strong style={{ fontSize: 16 }}>{m.nom}</strong>
+                      <span style={{ fontSize: 16, fontWeight: 800 }}>Qté {m.total}</span>
+                    </div>
+                    <div style={{ fontSize: 13, color: 'var(--texte-2)', margin: '2px 0 6px' }}>
+                      {m.avant} avant · {m.arriere} arrière · {m.modeles} modèle{m.modeles > 1 ? 's' : ''}
+                    </div>
+                    <div className="deux">
+                      <button type="button" className="btn" style={{ height: 38, fontSize: 13 }} onClick={() => preparer(false, m)} disabled={!!etat}>
+                        Envoyer {m.nom}
+                      </button>
+                      <button type="button" className="btn btn-noir" style={{ height: 38, fontSize: 13 }} onClick={() => preparer(true, m)} disabled={!!etat}>
+                        PDF {m.nom}
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
           </>
         )}
 
@@ -473,7 +502,7 @@ export default function PareChocs() {
 
       {pret && (
         <Feuille
-          titre={`${pret.pdf ? 'PDF prêt' : 'Liste prête'}${pret.ref ? ` · Réf. ${pret.ref}` : ''}`}
+          titre={`${pret.pdf ? 'PDF prêt' : 'Liste prête'}${pret.marque ? ` ${pret.marque}` : ''}${pret.ref ? ` · Réf. ${pret.ref}` : ''}`}
           onFermer={async () => {
             if (pret.idListe) {
               await supabase.from('listes_commande').delete().eq('id', pret.idListe);

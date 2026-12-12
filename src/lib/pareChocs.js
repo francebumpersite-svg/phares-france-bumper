@@ -211,14 +211,37 @@ export const cleMarque = (l) => `${l.position === 'arriere' ? 'arriere' : 'avant
 export const nbMarque = (lignes, l) => lignes.filter((x) => cleMarque(x) === cleMarque(l)).reduce((s, x) => s + (Number(x.quantite) || 0), 0);
 export const titreMarque = (l) => (String(l.marque || '').trim() || 'Sans marque').toUpperCase();
 
+// Marques de la liste avec leurs quantités (avant, arrière, total), dans l'ordre alphabétique
+export function parMarque(lignes) {
+  const m = new Map();
+  for (const l of lignes) {
+    const k = sansAccent(l.marque) || '?';
+    const x = m.get(k) || { cle: k, nom: titreMarque(l), avant: 0, arriere: 0, total: 0, modeles: 0 };
+    const q = Number(l.quantite) || 0;
+    if (l.position === 'arriere') x.arriere += q;
+    else x.avant += q;
+    x.total += q;
+    x.modeles += 1;
+    m.set(k, x);
+  }
+  return [...m.values()].sort((a, b) => a.cle.localeCompare(b.cle, 'fr'));
+}
+export const memeMarque = (l, cle) => (sansAccent(l.marque) || '?') === cle;
+
 export const trierParPosition = (lignes) => [...lignes.filter((l) => l.position !== 'arriere').sort(comparer), ...lignes.filter((l) => l.position === 'arriere').sort(comparer)];
 
-export function texteListe(lignesBrutes, { prix = false, ref = '' } = {}) {
+export function texteListe(lignesBrutes, { prix = false, ref = '', marque = '' } = {}) {
   const lignes = trierParPosition(lignesBrutes);
   const t = totaux(lignes);
-  const out = [`France Bumper — commande pare-chocs${ref ? ` — Réf. ${ref}` : ''} — ${new Date().toLocaleDateString('fr-FR')}`, `${t.nb} pare-choc${t.nb > 1 ? 's' : ''} (${lignes.length} modèle${lignes.length > 1 ? 's' : ''})`, ''];
+  const marques = parMarque(lignes);
+  const out = [
+    `France Bumper — commande pare-chocs${marque ? ` ${marque}` : ''}${ref ? ` — Réf. ${ref}` : ''} — ${new Date().toLocaleDateString('fr-FR')}`,
+    `${t.nb} pare-choc${t.nb > 1 ? 's' : ''} (${lignes.length} modèle${lignes.length > 1 ? 's' : ''})`
+  ];
+  if (marques.length > 1) out.push(`Par marque : ${marques.map((x) => `${x.nom} ${x.total}`).join(' · ')}`);
+  out.push('');
   let groupe = null;
-  let marque = null;
+  let marqueVue = null;
   lignes.forEach((l, i) => {
     const g = l.position === 'arriere' ? 'arriere' : 'avant';
     if (g !== groupe) {
@@ -226,12 +249,12 @@ export function texteListe(lignesBrutes, { prix = false, ref = '' } = {}) {
       if (groupe) out.push('');
       out.push(`=== PARE-CHOCS ${g === 'arriere' ? 'ARRIÈRE' : 'AVANT'} (${n}) ===`);
       groupe = g;
-      marque = null;
+      marqueVue = null;
     }
-    if (cleMarque(l) !== marque) {
-      if (marque) out.push('');
+    if (cleMarque(l) !== marqueVue) {
+      if (marqueVue) out.push('');
       out.push(`--- ${titreMarque(l)} (${nbMarque(lignes, l)}) ---`);
-      marque = cleMarque(l);
+      marqueVue = cleMarque(l);
     }
     out.push(`${i + 1}. ${ligneTexte(l, { prix })}`);
   });
@@ -240,7 +263,7 @@ export function texteListe(lignesBrutes, { prix = false, ref = '' } = {}) {
 }
 
 // PDF simple, sans photo
-export async function pdfListe(lignesBrutes, { prix = false, ref = '' } = {}) {
+export async function pdfListe(lignesBrutes, { prix = false, ref = '', marque = '' } = {}) {
   const lignes = trierParPosition(lignesBrutes);
   const { jsPDF } = await import('jspdf');
   const doc = new jsPDF({ unit: 'mm', format: 'a4' });
@@ -261,14 +284,23 @@ export async function pdfListe(lignesBrutes, { prix = false, ref = '' } = {}) {
     doc.text('BUMPER', m + doc.getTextWidth('FRANCE ') + 1, 12);
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(10);
-    doc.text(`Commande pare-chocs${ref ? ` — Réf. ${ref}` : ''} — ${date} — page ${page}`, L - m, 12, { align: 'right' });
+    doc.text(`Commande pare-chocs${marque ? ` ${marque}` : ''}${ref ? ` — Réf. ${ref}` : ''} — ${date} — page ${page}`, L - m, 12, { align: 'right' });
   };
   entete();
   doc.setTextColor(17, 17, 17);
   doc.setFontSize(11);
   doc.text(`${t.nb} pare-choc${t.nb > 1 ? 's' : ''} à commander (${lignes.length} modèle${lignes.length > 1 ? 's' : ''})`, m, 27);
   let y = 33;
+  const marquesPdf = parMarque(lignes);
+  if (marquesPdf.length > 1) {
+    doc.setFontSize(10);
+    doc.setTextColor(60, 60, 60);
+    const lm = doc.splitTextToSize(`Par marque : ${marquesPdf.map((x) => `${x.nom} ${x.total}`).join('  ·  ')}`, L - 2 * m);
+    doc.text(lm, m, y);
+    y += lm.length * 5 + 2;
+  }
   if (prix) {
+    doc.setFontSize(11);
     doc.setFont('helvetica', 'bold');
     doc.setTextColor(201, 42, 42);
     doc.text(`Total : ${yuan(t.rmb)}  ·  ${euro(t.eur)}`, m, y);
@@ -351,6 +383,6 @@ export async function pdfListe(lignesBrutes, { prix = false, ref = '' } = {}) {
     }
     y += h + 3;
   }
-  const nom = `France-Bumper-commande-pare-chocs-${ref ? `${ref}-` : ''}${date.replace(/\//g, '-')}.pdf`;
+  const nom = `France-Bumper-commande-pare-chocs-${marque ? `${marque.replace(/[^A-Za-z0-9]+/g, '-')}-` : ''}${ref ? `${ref}-` : ''}${date.replace(/\//g, '-')}.pdf`;
   return new File([doc.output('blob')], nom, { type: 'application/pdf' });
 }
