@@ -8,6 +8,9 @@ import { refListe } from '../lib/outils.js';
 import {
   OPTIONS,
   datesAnnee,
+  cleMarque,
+  nbMarque,
+  titreMarque,
   finitionsDe,
   trierParPosition,
   lireTitre,
@@ -383,6 +386,11 @@ export default function PareChocs() {
                 >
                   PARE-CHOCS {l.position === 'arriere' ? 'ARRIÈRE' : 'AVANT'} (
                   {tri.filter((x) => (x.position === 'arriere') === (l.position === 'arriere')).reduce((t, x) => t + (Number(x.quantite) || 0), 0)})
+                </div>
+              )}
+              {(i === 0 || cleMarque(tri[i - 1]) !== cleMarque(l)) && (
+                <div style={{ fontWeight: 800, fontSize: 15, padding: '4px 2px', marginTop: 6, borderBottom: '2px solid var(--texte, #111)' }}>
+                  {titreMarque(l)} ({nbMarque(tri, l)})
                 </div>
               )}
               <div className="carte" style={{ display: 'block' }}>
