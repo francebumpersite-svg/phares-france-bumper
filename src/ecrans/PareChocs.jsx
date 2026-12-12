@@ -1,12 +1,13 @@
 // Onglet « Commande pare-chocs » : on cherche les pare-chocs du site (lecture seule de Shopify),
 // on les met dans la liste avec finition, options, période, livré nu ou avec calandre, quantité et prix,
 // puis on envoie la liste au fournisseur (texte ou PDF, sans photo), avec une référence FB-xxxx.
-import { useEffect, useMemo, useState } from "react";
-import { useDonnees } from "../lib/donnees.jsx";
-import { appelFonction, supabase } from "../lib/supabase.js";
-import { refListe } from "../lib/outils.js";
+import { useEffect, useMemo, useState } from 'react';
+import { useDonnees } from '../lib/donnees.jsx';
+import { appelFonction, supabase } from '../lib/supabase.js';
+import { refListe } from '../lib/outils.js';
 import {
   OPTIONS,
+  datesAnnee,
   finitionsDe,
   trierParPosition,
   lireTitre,
@@ -20,69 +21,52 @@ import {
   textePrix,
   totaux,
   yuan,
-  euro,
-} from "../lib/pareChocs.js";
-import {
-  Champ,
-  Feuille,
-  Interrupteur,
-  Segments,
-  Vide,
-} from "../composants/ui.jsx";
-import { DeuxMontants, FicheCommande } from "./Acomptes.jsx";
-import { envoyerPret } from "./Base.jsx";
+  euro
+} from '../lib/pareChocs.js';
+import { Champ, Feuille, Interrupteur, Segments, Vide } from '../composants/ui.jsx';
+import { DeuxMontants, FicheCommande } from './Acomptes.jsx';
+import { envoyerPret } from './Base.jsx';
 
-const n2 = (v) =>
-  v === "" || v == null || Number.isNaN(Number(String(v).replace(",", ".")))
-    ? null
-    : Math.round(Number(String(v).replace(",", ".")) * 100) / 100;
+const n2 = (v) => (v === '' || v == null || Number.isNaN(Number(String(v).replace(',', '.'))) ? null : Math.round(Number(String(v).replace(',', '.')) * 100) / 100);
 const PUCE = {
-  height: "auto",
+  height: 'auto',
   minHeight: 36,
-  padding: "6px 12px",
-  whiteSpace: "normal",
+  padding: '6px 12px',
+  whiteSpace: 'normal'
 };
 const dateListe = (l) =>
-  new Date(l.cree_le).toLocaleString("fr-FR", {
-    day: "2-digit",
-    month: "2-digit",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
+  new Date(l.cree_le).toLocaleString('fr-FR', {
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit'
   });
 
 export default function PareChocs() {
   const d = useDonnees();
-  const patron = d.profil?.role === "admin" && !!d.profil?.est_patron;
+  const patron = d.profil?.role === 'admin' && !!d.profil?.est_patron;
   const [lignes, setLignes] = useState(null);
-  const [erreur, setErreur] = useState("");
-  const [q, setQ] = useState("");
+  const [erreur, setErreur] = useState('');
+  const [q, setQ] = useState('');
   const [resultats, setResultats] = useState(null);
   const [cherche, setCherche] = useState(false);
-  const [pos, setPos] = useState(""); // '' = tous, 'avant', 'arriere'
+  const [pos, setPos] = useState(''); // '' = tous, 'avant', 'arriere'
   const [edite, setEdite] = useState(null); // ligne ouverte (ou {} pour une nouvelle à la main)
   const [avecPrix, setAvecPrix] = useState(false);
-  const [etat, setEtat] = useState("");
+  const [etat, setEtat] = useState('');
   const [pret, setPret] = useState(null);
   const [historique, setHistorique] = useState(false);
   const [listes, setListes] = useState([]);
 
   async function charger() {
-    const { data, error } = await supabase
-      .from("pare_chocs_commande")
-      .select("*")
-      .order("cree_le");
+    const { data, error } = await supabase.from('pare_chocs_commande').select('*').order('cree_le');
     if (error) return setErreur(error.message);
-    setErreur("");
+    setErreur('');
     setLignes(data || []);
   }
   async function chargerListes() {
-    const { data } = await supabase
-      .from("listes_commande")
-      .select("*")
-      .eq("categorie", "pare_chocs")
-      .order("cree_le", { ascending: false })
-      .limit(200);
+    const { data } = await supabase.from('listes_commande').select('*').eq('categorie', 'pare_chocs').order('cree_le', { ascending: false }).limit(200);
     setListes(data || []);
   }
   useEffect(() => {
@@ -95,7 +79,7 @@ export default function PareChocs() {
     if (!q.trim()) return;
     setCherche(true);
     try {
-      const r = await appelFonction("recherche-pare-chocs", { q, position });
+      const r = await appelFonction('recherche-pare-chocs', { q, position });
       setResultats(r.produits || []);
     } catch (err) {
       setResultats([]);
@@ -106,15 +90,19 @@ export default function PareChocs() {
 
   async function ajouterDuSite(p) {
     const info = lireTitre(p.titre, p.marque, p.type);
+    // Mois/année et réf. constructeur repris des champs « année » et « référence constructeur » du site quand ils sont remplis
+    const dates = datesAnnee(p.annee);
+    if (dates) Object.assign(info, dates);
+    if (p.ref_oe && !info.ref) info.ref = p.ref_oe.trim();
     const { data, error } = await supabase
-      .from("pare_chocs_commande")
+      .from('pare_chocs_commande')
       .insert({
         ...info,
         position: p.position || info.position,
         shopify_id: p.id,
         titre_site: p.titre,
         stock_site: p.stock,
-        quantite: 1,
+        quantite: 1
       })
       .select()
       .single();
@@ -125,44 +113,25 @@ export default function PareChocs() {
 
   async function quantite(l, delta) {
     const nq = Math.max(1, (l.quantite || 1) + delta);
-    setLignes((ls) =>
-      ls.map((x) => (x.id === l.id ? { ...x, quantite: nq } : x)),
-    );
-    await supabase
-      .from("pare_chocs_commande")
-      .update({ quantite: nq })
-      .eq("id", l.id);
+    setLignes((ls) => ls.map((x) => (x.id === l.id ? { ...x, quantite: nq } : x)));
+    await supabase.from('pare_chocs_commande').update({ quantite: nq }).eq('id', l.id);
   }
 
   async function retirer(l) {
-    if (
-      !window.confirm(
-        `Retirer « ${[l.marque, l.modele].join(" ")} » de la liste ?`,
-      )
-    )
-      return;
-    const { error } = await supabase
-      .from("pare_chocs_commande")
-      .delete()
-      .eq("id", l.id);
+    if (!window.confirm(`Retirer « ${[l.marque, l.modele].join(' ')} » de la liste ?`)) return;
+    const { error } = await supabase.from('pare_chocs_commande').delete().eq('id', l.id);
     if (error) return window.alert(`Suppression impossible : ${error.message}`);
     setLignes((ls) => ls.filter((x) => x.id !== l.id));
   }
 
   async function vider() {
-    if (
-      !lignes?.length ||
-      !window.confirm(
-        `Vider la liste (${lignes.length} modèle${lignes.length > 1 ? "s" : ""}) ? Les listes déjà envoyées restent dans l’historique.`,
-      )
-    )
-      return;
+    if (!lignes?.length || !window.confirm(`Vider la liste (${lignes.length} modèle${lignes.length > 1 ? 's' : ''}) ? Les listes déjà envoyées restent dans l’historique.`)) return;
     const { error } = await supabase
-      .from("pare_chocs_commande")
+      .from('pare_chocs_commande')
       .delete()
       .in(
-        "id",
-        lignes.map((x) => x.id),
+        'id',
+        lignes.map((x) => x.id)
       );
     if (error) return window.alert(`Impossible : ${error.message}`);
     setLignes([]);
@@ -172,45 +141,41 @@ export default function PareChocs() {
   async function preparer(pdf) {
     const envoi = lignes || [];
     if (!envoi.length) return;
-    setEtat("Enregistrement…");
+    setEtat('Enregistrement…');
     const copie = envoi.map((l) => ({ ...l, qte: l.quantite }));
     const { data: liste, error } = await supabase
-      .from("listes_commande")
+      .from('listes_commande')
       .insert({
-        type: pdf ? "pdf" : "liste",
+        type: pdf ? 'pdf' : 'liste',
         avec_ref: true,
         phares: copie,
-        categorie: "pare_chocs",
+        categorie: 'pare_chocs'
       })
       .select()
       .single();
-    if (error)
-      window.alert(
-        `La liste n'a pas pu être enregistrée dans l'historique : ${error.message}`,
-      );
+    if (error) window.alert(`La liste n'a pas pu être enregistrée dans l'historique : ${error.message}`);
     const ref = refListe(liste?.numero);
     try {
-      setEtat(pdf ? "Création du PDF…" : "Préparation…");
+      setEtat(pdf ? 'Création du PDF…' : 'Préparation…');
       const p = pdf
         ? {
             fichiers: [await pdfListe(envoi, { prix: avecPrix, ref })],
             texte: null,
-            pdf: true,
+            pdf: true
           }
         : {
             fichiers: [],
             texte: texteListe(envoi, { prix: avecPrix, ref }),
-            pdf: false,
+            pdf: false
           };
-      p.titre = pdf ? p.fichiers[0].name : "Commande pare-chocs";
+      p.titre = pdf ? p.fichiers[0].name : 'Commande pare-chocs';
       setPret({ ...p, idListe: liste?.id, ref, nb: envoi.length });
       if (liste) setListes((ls) => [liste, ...ls]);
     } catch (e) {
       window.alert(`Préparation impossible : ${e.message || e}`);
-      if (liste)
-        await supabase.from("listes_commande").delete().eq("id", liste.id);
+      if (liste) await supabase.from('listes_commande').delete().eq('id', liste.id);
     }
-    setEtat("");
+    setEtat('');
   }
 
   const t = useMemo(() => totaux(lignes || []), [lignes]);
@@ -218,11 +183,7 @@ export default function PareChocs() {
   return (
     <>
       <div className="outils">
-        <form
-          onSubmit={chercher}
-          className="recherche"
-          style={{ display: "flex", gap: 8 }}
-        >
+        <form onSubmit={chercher} className="recherche" style={{ display: 'flex', gap: 8 }}>
           <input
             type="search"
             value={q}
@@ -231,13 +192,8 @@ export default function PareChocs() {
             aria-label="Chercher un pare-choc du site"
             style={{ flex: 1 }}
           />
-          <button
-            type="submit"
-            className="btn btn-noir"
-            style={{ height: 40 }}
-            disabled={cherche}
-          >
-            {cherche ? "…" : "Chercher"}
+          <button type="submit" className="btn btn-noir" style={{ height: 40 }} disabled={cherche}>
+            {cherche ? '…' : 'Chercher'}
           </button>
         </form>
         <div style={{ marginTop: 8 }}>
@@ -248,86 +204,59 @@ export default function PareChocs() {
               if (q.trim()) chercher(null, v);
             }}
             options={[
-              ["", "Avant et arrière"],
-              ["avant", "Avant"],
-              ["arriere", "Arrière"],
+              ['', 'Avant et arrière'],
+              ['avant', 'Avant'],
+              ['arriere', 'Arrière']
             ]}
           />
         </div>
       </div>
       <main>
-        {erreur && (
-          <div className="bandeau erreur">Chargement impossible : {erreur}</div>
-        )}
+        {erreur && <div className="bandeau erreur">Chargement impossible : {erreur}</div>}
 
         {resultats && (
           <div className="bloc" style={{ marginBottom: 12 }}>
-            <div
-              className="lab"
-              style={{ display: "flex", justifyContent: "space-between" }}
-            >
+            <div className="lab" style={{ display: 'flex', justifyContent: 'space-between' }}>
               <span>
-                {resultats.length} pare-choc{resultats.length > 1 ? "s" : ""}{" "}
-                trouvé{resultats.length > 1 ? "s" : ""} sur le site
+                {resultats.length} pare-choc{resultats.length > 1 ? 's' : ''} trouvé{resultats.length > 1 ? 's' : ''} sur le site
               </span>
-              <button
-                type="button"
-                className="lien-btn"
-                style={{ padding: 0 }}
-                onClick={() => setResultats(null)}
-              >
+              <button type="button" className="lien-btn" style={{ padding: 0 }} onClick={() => setResultats(null)}>
                 Fermer
               </button>
             </div>
-            {!resultats.length && (
-              <div className="aide">
-                Rien trouvé. Essaie avec moins de mots (ex. « clio 5 »).
-              </div>
-            )}
+            {!resultats.length && <div className="aide">Rien trouvé. Essaie avec moins de mots (ex. « clio 5 »).</div>}
             <div className="liste" style={{ gap: 6 }}>
               {resultats.map((p) => {
                 const deja = (lignes || []).some((l) => l.shopify_id === p.id);
                 return (
-                  <div
-                    key={p.id}
-                    className="carte"
-                    style={{ alignItems: "center" }}
-                  >
+                  <div key={p.id} className="carte" style={{ alignItems: 'center' }}>
                     <div className="corps">
-                      <div style={{ fontSize: 14, fontWeight: 600 }}>
-                        {p.titre}
-                      </div>
+                      <div style={{ fontSize: 14, fontWeight: 600 }}>{p.titre}</div>
                       <div
                         style={{
                           fontSize: 12,
-                          color: "var(--texte-2)",
-                          display: "flex",
+                          color: 'var(--texte-2)',
+                          display: 'flex',
                           gap: 6,
-                          alignItems: "center",
-                          marginTop: 2,
+                          alignItems: 'center',
+                          marginTop: 2
                         }}
                       >
                         <span
                           className="pastille"
                           style={{
-                            background:
-                              p.position === "arriere" ? "#333" : "#c92a2a",
-                            color: "#fff",
-                            fontWeight: 700,
+                            background: p.position === 'arriere' ? '#333' : '#c92a2a',
+                            color: '#fff',
+                            fontWeight: 700
                           }}
                         >
-                          {p.position === "arriere" ? "ARRIÈRE" : "AVANT"}
+                          {p.position === 'arriere' ? 'ARRIÈRE' : 'AVANT'}
                         </span>
-                        Stock site : {p.stock ?? "—"}
+                        Stock site : {p.stock ?? '—'}
                       </div>
                     </div>
-                    <button
-                      type="button"
-                      className={deja ? "btn" : "btn btn-rouge"}
-                      style={{ height: 36, padding: "0 12px", fontSize: 13 }}
-                      onClick={() => ajouterDuSite(p)}
-                    >
-                      {deja ? "+ Encore" : "+ Ajouter"}
+                    <button type="button" className={deja ? 'btn' : 'btn btn-rouge'} style={{ height: 36, padding: '0 12px', fontSize: 13 }} onClick={() => ajouterDuSite(p)}>
+                      {deja ? '+ Encore' : '+ Ajouter'}
                     </button>
                   </div>
                 );
@@ -356,17 +285,16 @@ export default function PareChocs() {
           <>
             <div className="bloc" style={{ marginBottom: 10 }}>
               <div className="lab">
-                {t.nb} pare-choc{t.nb > 1 ? "s" : ""} à commander ·{" "}
-                {lignes.length} modèle{lignes.length > 1 ? "s" : ""}
+                {t.nb} pare-choc{t.nb > 1 ? 's' : ''} à commander · {lignes.length} modèle{lignes.length > 1 ? 's' : ''}
               </div>
               {t.sansRmb < lignes.length || t.sansEur < lignes.length ? (
                 <div
                   style={{
-                    display: "flex",
+                    display: 'flex',
                     gap: 16,
-                    flexWrap: "wrap",
+                    flexWrap: 'wrap',
                     fontSize: 20,
-                    fontWeight: 800,
+                    fontWeight: 800
                   }}
                 >
                   <span>{yuan(t.rmb)}</span>
@@ -374,49 +302,28 @@ export default function PareChocs() {
                 </div>
               ) : (
                 <div className="aide" style={{ margin: 0 }}>
-                  Pas encore de prix : ajoute-les dans chaque pare-choc
-                  (Modifier) pour voir le total.
+                  Pas encore de prix : ajoute-les dans chaque pare-choc (Modifier) pour voir le total.
                 </div>
               )}
-              {(t.sansRmb > 0 || t.sansEur > 0) &&
-                (t.sansRmb < lignes.length || t.sansEur < lignes.length) && (
-                  <div className="aide" style={{ margin: "4px 0 0" }}>
-                    Lignes sans prix pas comptées :{" "}
-                    {Math.max(t.sansRmb, t.sansEur)}.
-                  </div>
-                )}
+              {(t.sansRmb > 0 || t.sansEur > 0) && (t.sansRmb < lignes.length || t.sansEur < lignes.length) && (
+                <div className="aide" style={{ margin: '4px 0 0' }}>
+                  Lignes sans prix pas comptées : {Math.max(t.sansRmb, t.sansEur)}.
+                </div>
+              )}
               <div className="ligne-r" style={{ marginTop: 8 }}>
                 <span>
                   Mettre les prix dans la liste envoyée
-                  <small>
-                    {avecPrix
-                      ? "Le fournisseur verra les prix et le total"
-                      : "Sans prix (conseillé pour une demande de prix)"}
-                  </small>
+                  <small>{avecPrix ? 'Le fournisseur verra les prix et le total' : 'Sans prix (conseillé pour une demande de prix)'}</small>
                 </span>
-                <Interrupteur
-                  actif={avecPrix}
-                  label="Mettre les prix dans la liste envoyée"
-                  onChange={setAvecPrix}
-                />
+                <Interrupteur actif={avecPrix} label="Mettre les prix dans la liste envoyée" onChange={setAvecPrix} />
               </div>
             </div>
             <div className="deux" style={{ marginBottom: 10 }}>
-              <button
-                type="button"
-                className="btn"
-                onClick={() => preparer(false)}
-                disabled={!!etat}
-              >
-                {etat || "Envoyer la liste"}
+              <button type="button" className="btn" onClick={() => preparer(false)} disabled={!!etat}>
+                {etat || 'Envoyer la liste'}
               </button>
-              <button
-                type="button"
-                className="btn btn-noir"
-                onClick={() => preparer(true)}
-                disabled={!!etat}
-              >
-                {etat || "Liste en PDF"}
+              <button type="button" className="btn btn-noir" onClick={() => preparer(true)} disabled={!!etat}>
+                {etat || 'Liste en PDF'}
               </button>
             </div>
           </>
@@ -424,117 +331,73 @@ export default function PareChocs() {
 
         <div className="liste">
           {trierParPosition(lignes || []).map((l, i, tri) => (
-            <div key={l.id} style={{ display: "contents" }}>
-              {(i === 0 ||
-                (tri[i - 1].position === "arriere") !==
-                  (l.position === "arriere")) && (
+            <div key={l.id} style={{ display: 'contents' }}>
+              {(i === 0 || (tri[i - 1].position === 'arriere') !== (l.position === 'arriere')) && (
                 <div
                   style={{
-                    background: l.position === "arriere" ? "#333" : "#c92a2a",
-                    color: "#fff",
+                    background: l.position === 'arriere' ? '#333' : '#c92a2a',
+                    color: '#fff',
                     fontWeight: 800,
-                    padding: "6px 12px",
+                    padding: '6px 12px',
                     borderRadius: 8,
-                    marginTop: i ? 8 : 0,
+                    marginTop: i ? 8 : 0
                   }}
                 >
-                  PARE-CHOCS {l.position === "arriere" ? "ARRIÈRE" : "AVANT"} (
-                  {tri
-                    .filter(
-                      (x) =>
-                        (x.position === "arriere") ===
-                        (l.position === "arriere"),
-                    )
-                    .reduce((t, x) => t + (Number(x.quantite) || 0), 0)}
-                  )
+                  PARE-CHOCS {l.position === 'arriere' ? 'ARRIÈRE' : 'AVANT'} (
+                  {tri.filter((x) => (x.position === 'arriere') === (l.position === 'arriere')).reduce((t, x) => t + (Number(x.quantite) || 0), 0)})
                 </div>
               )}
-              <div className="carte" style={{ display: "block" }}>
+              <div className="carte" style={{ display: 'block' }}>
                 <button
                   type="button"
                   onClick={() => setEdite(l)}
                   style={{
-                    all: "unset",
-                    cursor: "pointer",
-                    display: "block",
-                    width: "100%",
+                    all: 'unset',
+                    cursor: 'pointer',
+                    display: 'block',
+                    width: '100%'
                   }}
                 >
                   <div className="titre">
-                    {i + 1}.{" "}
-                    {[l.marque, l.modele].filter(Boolean).join(" ") ||
-                      "Pare-choc"}{" "}
-                    — {libPosition(l.position)}
+                    {i + 1}. {[l.marque, l.modele].filter(Boolean).join(' ') || 'Pare-choc'} — {libPosition(l.position)}
                   </div>
                   <div
                     style={{
                       fontSize: 13,
-                      color: "var(--texte-2)",
-                      marginTop: 3,
+                      color: 'var(--texte-2)',
+                      marginTop: 3
                     }}
                   >
-                    {[textePeriode(l), l.finition || "Standard"]
-                      .filter(Boolean)
-                      .join(" · ")}
+                    {[textePeriode(l), l.finition || 'Standard'].filter(Boolean).join(' · ')}
                   </div>
                   <div className="pastilles">
                     <span className="pastille">{texteOptions(l)}</span>
                     <span className="pastille">{texteLivre(l)}</span>
                     {l.ref && <span className="pastille">Réf. {l.ref}</span>}
-                    {textePrix(l) && (
-                      <span className="pastille">{textePrix(l)}</span>
-                    )}
-                    {l.stock_site != null && (
-                      <span className="pastille">
-                        Stock site : {l.stock_site}
-                      </span>
-                    )}
+                    {textePrix(l) && <span className="pastille">{textePrix(l)}</span>}
+                    {l.stock_site != null && <span className="pastille">Stock site : {l.stock_site}</span>}
                   </div>
                 </button>
                 <div
                   style={{
-                    display: "flex",
-                    alignItems: "center",
+                    display: 'flex',
+                    alignItems: 'center',
                     gap: 8,
-                    marginTop: 8,
+                    marginTop: 8
                   }}
                 >
-                  <button
-                    type="button"
-                    className="btn"
-                    style={{ height: 36, width: 40, padding: 0 }}
-                    onClick={() => quantite(l, -1)}
-                    aria-label="Moins un"
-                  >
+                  <button type="button" className="btn" style={{ height: 36, width: 40, padding: 0 }} onClick={() => quantite(l, -1)} aria-label="Moins un">
                     −
                   </button>
-                  <strong style={{ minWidth: 56, textAlign: "center" }}>
-                    Qté {l.quantite}
-                  </strong>
-                  <button
-                    type="button"
-                    className="btn"
-                    style={{ height: 36, width: 40, padding: 0 }}
-                    onClick={() => quantite(l, 1)}
-                    aria-label="Plus un"
-                  >
+                  <strong style={{ minWidth: 56, textAlign: 'center' }}>Qté {l.quantite}</strong>
+                  <button type="button" className="btn" style={{ height: 36, width: 40, padding: 0 }} onClick={() => quantite(l, 1)} aria-label="Plus un">
                     +
                   </button>
                   <span style={{ flex: 1 }} />
-                  <button
-                    type="button"
-                    className="btn"
-                    style={{ height: 36, padding: "0 12px", fontSize: 13 }}
-                    onClick={() => setEdite(l)}
-                  >
+                  <button type="button" className="btn" style={{ height: 36, padding: '0 12px', fontSize: 13 }} onClick={() => setEdite(l)}>
                     Modifier
                   </button>
-                  <button
-                    type="button"
-                    className="btn btn-danger"
-                    style={{ height: 36, padding: "0 12px", fontSize: 13 }}
-                    onClick={() => retirer(l)}
-                  >
+                  <button type="button" className="btn btn-danger" style={{ height: 36, padding: '0 12px', fontSize: 13 }} onClick={() => retirer(l)}>
                     Retirer
                   </button>
                 </div>
@@ -542,19 +405,9 @@ export default function PareChocs() {
             </div>
           ))}
         </div>
-        {lignes && !lignes.length && (
-          <Vide
-            titre="Liste vide"
-            texte="Cherche un pare-choc du site en haut (ex. « clio 5 avant »), ou ajoute-le à la main."
-          />
-        )}
+        {lignes && !lignes.length && <Vide titre="Liste vide" texte="Cherche un pare-choc du site en haut (ex. « clio 5 avant »), ou ajoute-le à la main." />}
         {lignes && lignes.length > 0 && (
-          <button
-            type="button"
-            className="btn btn-plein"
-            style={{ marginTop: 14 }}
-            onClick={vider}
-          >
+          <button type="button" className="btn btn-plein" style={{ marginTop: 14 }} onClick={vider}>
             Vider la liste
           </button>
         )}
@@ -565,11 +418,7 @@ export default function PareChocs() {
           l={edite}
           onFermer={() => setEdite(null)}
           onEnregistre={(x, nouvelle) => {
-            setLignes((ls) =>
-              nouvelle
-                ? [...(ls || []), x]
-                : ls.map((y) => (y.id === x.id ? x : y)),
-            );
+            setLignes((ls) => (nouvelle ? [...(ls || []), x] : ls.map((y) => (y.id === x.id ? x : y))));
             setEdite(null);
           }}
         />
@@ -577,13 +426,10 @@ export default function PareChocs() {
 
       {pret && (
         <Feuille
-          titre={`${pret.pdf ? "PDF prêt" : "Liste prête"}${pret.ref ? ` · Réf. ${pret.ref}` : ""}`}
+          titre={`${pret.pdf ? 'PDF prêt' : 'Liste prête'}${pret.ref ? ` · Réf. ${pret.ref}` : ''}`}
           onFermer={async () => {
             if (pret.idListe) {
-              await supabase
-                .from("listes_commande")
-                .delete()
-                .eq("id", pret.idListe);
+              await supabase.from('listes_commande').delete().eq('id', pret.idListe);
               setListes((ls) => ls.filter((x) => x.id !== pret.idListe));
             }
             setPret(null);
@@ -601,19 +447,17 @@ export default function PareChocs() {
           }
         >
           <div className="aide" style={{ marginTop: 0 }}>
-            {pret.nb} modèle{pret.nb > 1 ? "s" : ""},{" "}
-            {avecPrix ? "avec les prix" : "sans prix"}, sans photo. Appuie sur «
-            Envoyer » pour choisir WhatsApp, WeChat ou une autre appli. La liste
-            est gardée dans « Listes envoyées ».
+            {pret.nb} modèle{pret.nb > 1 ? 's' : ''}, {avecPrix ? 'avec les prix' : 'sans prix'}, sans photo. Appuie sur « Envoyer » pour choisir WhatsApp, WeChat ou une autre appli. La liste est
+            gardée dans « Listes envoyées ».
           </div>
           {pret.texte && (
             <pre
               style={{
-                whiteSpace: "pre-wrap",
+                whiteSpace: 'pre-wrap',
                 fontSize: 12,
-                background: "var(--fond, #f5f5f5)",
+                background: 'var(--fond, #f5f5f5)',
                 padding: 10,
-                borderRadius: 8,
+                borderRadius: 8
               }}
             >
               {pret.texte}
@@ -631,42 +475,33 @@ export default function PareChocs() {
           onFermer={() => setHistorique(false)}
           onRemettre={async (items) => {
             const champs = [
-              "shopify_id",
-              "titre_site",
-              "stock_site",
-              "marque",
-              "modele",
-              "position",
-              "debut",
-              "fin",
-              "finition",
-              "options",
-              "option_autre",
-              "livre",
-              "quantite",
-              "ref",
-              "prix_rmb",
-              "prix_eur",
-              "note",
+              'shopify_id',
+              'titre_site',
+              'stock_site',
+              'marque',
+              'modele',
+              'position',
+              'debut',
+              'fin',
+              'finition',
+              'options',
+              'option_autre',
+              'livre',
+              'quantite',
+              'ref',
+              'prix_rmb',
+              'prix_eur',
+              'note'
             ];
-            const rows = items.map((x) =>
-              Object.fromEntries(
-                champs.map((c) => [
-                  c,
-                  c === "quantite" ? x.qte || x.quantite || 1 : (x[c] ?? null),
-                ]),
-              ),
-            );
+            const rows = items.map((x) => Object.fromEntries(champs.map((c) => [c, c === 'quantite' ? x.qte || x.quantite || 1 : (x[c] ?? null)])));
             for (const r of rows) {
               r.options = r.options || [];
-              r.marque = r.marque || "";
-              r.modele = r.modele || "";
-              r.position = r.position || "avant";
-              r.livre = r.livre || "nu";
+              r.marque = r.marque || '';
+              r.modele = r.modele || '';
+              r.position = r.position || 'avant';
+              r.livre = r.livre || 'nu';
             }
-            const { error } = await supabase
-              .from("pare_chocs_commande")
-              .insert(rows);
+            const { error } = await supabase.from('pare_chocs_commande').insert(rows);
             if (error) return window.alert(`Impossible : ${error.message}`);
             setHistorique(false);
             charger();
@@ -681,43 +516,40 @@ export default function PareChocs() {
 function FicheLigne({ l, onFermer, onEnregistre }) {
   const nouvelle = !l.id;
   const [x, setX] = useState(() => ({
-    marque: "",
-    modele: "",
-    position: "avant",
-    debut: "",
-    fin: "",
-    finition: "Standard",
+    marque: '',
+    modele: '',
+    position: 'avant',
+    debut: '',
+    fin: '',
+    finition: 'Standard',
     options: [],
-    option_autre: "",
-    livre: "nu",
+    option_autre: '',
+    livre: 'nu',
     quantite: 1,
-    ref: "",
-    note: "",
-    ...l,
+    ref: '',
+    note: '',
+    ...l
   }));
-  const [rmb, setRmb] = useState(l.prix_rmb != null ? String(l.prix_rmb) : "");
-  const [eur, setEur] = useState(l.prix_eur != null ? String(l.prix_eur) : "");
-  const [autreFinition, setAutreFinition] = useState("");
+  const [rmb, setRmb] = useState(l.prix_rmb != null ? String(l.prix_rmb) : '');
+  const [eur, setEur] = useState(l.prix_eur != null ? String(l.prix_eur) : '');
+  const [autreFinition, setAutreFinition] = useState('');
   const [occupe, setOccupe] = useState(false);
   const maj = (k) => (e) => setX((y) => ({ ...y, [k]: e.target.value }));
   const finitions = finitionsDe(x.marque);
-  const finitionListe = finitions.includes(x.finition || "Standard");
+  const finitionListe = finitions.includes(x.finition || 'Standard');
   const basculer = (o) =>
     setX((y) => ({
       ...y,
-      options: y.options.includes(o)
-        ? y.options.filter((z) => z !== o)
-        : [...y.options, o],
+      options: y.options.includes(o) ? y.options.filter((z) => z !== o) : [...y.options, o]
     }));
   const moisAnnee = (v) =>
     v
-      .replace(/[^\d/]/g, "")
-      .replace(/^(\d{2})(\d)/, "$1/$2")
+      .replace(/[^\d/]/g, '')
+      .replace(/^(\d{2})(\d)/, '$1/$2')
       .slice(0, 7);
 
   async function enregistrer() {
-    if (!x.marque.trim() && !x.modele.trim())
-      return window.alert("Tape au moins la marque et le modèle.");
+    if (!x.marque.trim() && !x.modele.trim()) return window.alert('Tape au moins la marque et le modèle.');
     setOccupe(true);
     const ligne = {
       marque: x.marque.trim(),
@@ -725,9 +557,7 @@ function FicheLigne({ l, onFermer, onEnregistre }) {
       position: x.position,
       debut: x.debut?.trim() || null,
       fin: x.fin?.trim() || null,
-      finition:
-        (finitionListe ? x.finition : autreFinition.trim() || x.finition) ||
-        "Standard",
+      finition: (finitionListe ? x.finition : autreFinition.trim() || x.finition) || 'Standard',
       options: x.options,
       option_autre: x.option_autre?.trim() || null,
       livre: x.livre,
@@ -735,38 +565,21 @@ function FicheLigne({ l, onFermer, onEnregistre }) {
       ref: x.ref?.trim() || null,
       prix_rmb: n2(rmb),
       prix_eur: n2(eur),
-      note: x.note?.trim() || null,
+      note: x.note?.trim() || null
     };
-    const res = nouvelle
-      ? await supabase
-          .from("pare_chocs_commande")
-          .insert(ligne)
-          .select()
-          .single()
-      : await supabase
-          .from("pare_chocs_commande")
-          .update(ligne)
-          .eq("id", l.id)
-          .select()
-          .single();
+    const res = nouvelle ? await supabase.from('pare_chocs_commande').insert(ligne).select().single() : await supabase.from('pare_chocs_commande').update(ligne).eq('id', l.id).select().single();
     setOccupe(false);
-    if (res.error)
-      return window.alert(`Enregistrement impossible : ${res.error.message}`);
+    if (res.error) return window.alert(`Enregistrement impossible : ${res.error.message}`);
     onEnregistre(res.data, nouvelle);
   }
 
   return (
     <Feuille
-      titre={nouvelle ? "Ajouter un pare-choc" : "Pare-choc"}
+      titre={nouvelle ? 'Ajouter un pare-choc' : 'Pare-choc'}
       onFermer={onFermer}
       pied={
-        <button
-          type="button"
-          className="btn btn-rouge btn-plein"
-          onClick={enregistrer}
-          disabled={occupe}
-        >
-          {occupe ? "Enregistrement…" : "Enregistrer"}
+        <button type="button" className="btn btn-rouge btn-plein" onClick={enregistrer} disabled={occupe}>
+          {occupe ? 'Enregistrement…' : 'Enregistrer'}
         </button>
       }
     >
@@ -777,83 +590,48 @@ function FicheLigne({ l, onFermer, onEnregistre }) {
       )}
       <div className="deux">
         <Champ label="Marque">
-          <input
-            value={x.marque}
-            onChange={maj("marque")}
-            placeholder="Ex. Audi"
-          />
+          <input value={x.marque} onChange={maj('marque')} placeholder="Ex. Audi" />
         </Champ>
         <Champ label="Modèle et phase">
-          <input
-            value={x.modele}
-            onChange={maj("modele")}
-            placeholder="Ex. A4 B9 Phase 2"
-          />
+          <input value={x.modele} onChange={maj('modele')} placeholder="Ex. A4 B9 Phase 2" />
         </Champ>
       </div>
       <Segments
         valeur={x.position}
         onChange={(v) => setX((y) => ({ ...y, position: v }))}
         options={[
-          ["avant", "Avant"],
-          ["arriere", "Arrière"],
+          ['avant', 'Avant'],
+          ['arriere', 'Arrière']
         ]}
       />
       <div className="deux" style={{ marginTop: 10 }}>
         <Champ label="Du (mois/année)">
-          <input
-            value={x.debut || ""}
-            onChange={(e) =>
-              setX((y) => ({ ...y, debut: moisAnnee(e.target.value) }))
-            }
-            inputMode="numeric"
-            placeholder="05/2019"
-          />
+          <input value={x.debut || ''} onChange={(e) => setX((y) => ({ ...y, debut: moisAnnee(e.target.value) }))} inputMode="numeric" placeholder="05/2019" />
         </Champ>
         <Champ label="Au (vide = à partir de)">
-          <input
-            value={x.fin || ""}
-            onChange={(e) =>
-              setX((y) => ({ ...y, fin: moisAnnee(e.target.value) }))
-            }
-            inputMode="numeric"
-            placeholder="12/2023"
-          />
+          <input value={x.fin || ''} onChange={(e) => setX((y) => ({ ...y, fin: moisAnnee(e.target.value) }))} inputMode="numeric" placeholder="12/2023" />
         </Champ>
       </div>
 
       <div className="lab">Finition du modèle</div>
-      <div className="puces" style={{ flexWrap: "wrap" }}>
+      <div className="puces" style={{ flexWrap: 'wrap' }}>
         {finitions.map((f) => (
-          <button
-            key={f}
-            type="button"
-            className={x.finition === f ? "puce on" : "puce"}
-            style={PUCE}
-            onClick={() => setX((y) => ({ ...y, finition: f }))}
-          >
+          <button key={f} type="button" className={x.finition === f ? 'puce on' : 'puce'} style={PUCE} onClick={() => setX((y) => ({ ...y, finition: f }))}>
             {f}
           </button>
         ))}
-        <button
-          type="button"
-          className={!finitionListe ? "puce on" : "puce"}
-          style={PUCE}
-          onClick={() =>
-            setX((y) => ({ ...y, finition: autreFinition || "Autre" }))
-          }
-        >
+        <button type="button" className={!finitionListe ? 'puce on' : 'puce'} style={PUCE} onClick={() => setX((y) => ({ ...y, finition: autreFinition || 'Autre' }))}>
           Autre
-          {!finitionListe && x.finition !== "Autre" ? ` : ${x.finition}` : ""}
+          {!finitionListe && x.finition !== 'Autre' ? ` : ${x.finition}` : ''}
         </button>
       </div>
       {!finitionListe && (
         <Champ label="Autre finition">
           <input
-            value={autreFinition || (x.finition !== "Autre" ? x.finition : "")}
+            value={autreFinition || (x.finition !== 'Autre' ? x.finition : '')}
             onChange={(e) => {
               setAutreFinition(e.target.value);
-              setX((y) => ({ ...y, finition: e.target.value || "Autre" }));
+              setX((y) => ({ ...y, finition: e.target.value || 'Autre' }));
             }}
             placeholder="Ex. Black Edition"
           />
@@ -861,27 +639,16 @@ function FicheLigne({ l, onFermer, onEnregistre }) {
       )}
 
       <div className="lab">Options</div>
-      <div className="puces" style={{ flexWrap: "wrap" }}>
+      <div className="puces" style={{ flexWrap: 'wrap' }}>
         {OPTIONS.map(([k, lib]) => (
-          <button
-            key={k}
-            type="button"
-            className={x.options.includes(k) ? "puce on" : "puce"}
-            style={PUCE}
-            aria-pressed={x.options.includes(k)}
-            onClick={() => basculer(k)}
-          >
-            {x.options.includes(k) ? "✓ " : ""}
+          <button key={k} type="button" className={x.options.includes(k) ? 'puce on' : 'puce'} style={PUCE} aria-pressed={x.options.includes(k)} onClick={() => basculer(k)}>
+            {x.options.includes(k) ? '✓ ' : ''}
             {lib}
           </button>
         ))}
       </div>
       <Champ label="Autre option (facultatif)">
-        <input
-          value={x.option_autre || ""}
-          onChange={maj("option_autre")}
-          placeholder="Ex. caméra, crochet de remorquage…"
-        />
+        <input value={x.option_autre || ''} onChange={maj('option_autre')} placeholder="Ex. caméra, crochet de remorquage…" />
       </Champ>
 
       <div className="lab">Livré</div>
@@ -889,8 +656,8 @@ function FicheLigne({ l, onFermer, onEnregistre }) {
         valeur={x.livre}
         onChange={(v) => setX((y) => ({ ...y, livre: v }))}
         options={[
-          ["nu", "Nu"],
-          ["calandre", "Avec calandre et grilles"],
+          ['nu', 'Nu'],
+          ['calandre', 'Avec calandre et grilles']
         ]}
       />
 
@@ -902,17 +669,13 @@ function FicheLigne({ l, onFermer, onEnregistre }) {
             onChange={(e) =>
               setX((y) => ({
                 ...y,
-                quantite: e.target.value.replace(/\D/g, ""),
+                quantite: e.target.value.replace(/\D/g, '')
               }))
             }
           />
         </Champ>
         <Champ label="Réf. (facultatif)">
-          <input
-            value={x.ref || ""}
-            onChange={maj("ref")}
-            placeholder="Si tu l’as"
-          />
+          <input value={x.ref || ''} onChange={maj('ref')} placeholder="Si tu l’as" />
         </Champ>
       </div>
 
@@ -928,19 +691,19 @@ function FicheLigne({ l, onFermer, onEnregistre }) {
         }}
       />
       <Champ label="Note (facultatif)">
-        <input value={x.note || ""} onChange={maj("note")} />
+        <input value={x.note || ''} onChange={maj('note')} />
       </Champ>
       <div className="aide">
-        Dans la liste :{" "}
+        Dans la liste :{' '}
         {ligneTexte(
           {
             ...x,
             finition: finitionListe ? x.finition : autreFinition || x.finition,
             quantite: x.quantite || 1,
             prix_rmb: n2(rmb),
-            prix_eur: n2(eur),
+            prix_eur: n2(eur)
           },
-          { prix: true },
+          { prix: true }
         )}
       </div>
     </Feuille>
@@ -948,14 +711,7 @@ function FicheLigne({ l, onFermer, onEnregistre }) {
 }
 
 // Historique des listes de pare-chocs envoyées
-function ListesPareChocs({
-  listes,
-  patron,
-  d,
-  onChange,
-  onFermer,
-  onRemettre,
-}) {
+function ListesPareChocs({ listes, patron, d, onChange, onFermer, onRemettre }) {
   const [ouverte, setOuverte] = useState(null);
   const [creer, setCreer] = useState(false);
   const [acomptes, setAcomptes] = useState(null);
@@ -964,24 +720,20 @@ function ListesPareChocs({
     setAcomptes(null);
     if (!patron || !ouverte) return;
     supabase
-      .from("commandes_fournisseur")
-      .select("id, fournisseur_nom")
-      .eq("liste_id", ouverte)
+      .from('commandes_fournisseur')
+      .select('id, fournisseur_nom')
+      .eq('liste_id', ouverte)
       .then(({ data }) => setAcomptes(data || []));
   }, [patron, ouverte]);
 
-  const nb = (x) =>
-    (x.phares || []).reduce(
-      (t, y) => t + (Number(y.qte || y.quantite) || 0),
-      0,
-    );
+  const nb = (x) => (x.phares || []).reduce((t, y) => t + (Number(y.qte || y.quantite) || 0), 0);
 
   if (l && creer) {
     const t = totaux(
       (l.phares || []).map((y) => ({
         ...y,
-        quantite: y.qte || y.quantite || 1,
-      })),
+        quantite: y.qte || y.quantite || 1
+      }))
     );
     return (
       <FicheCommande
@@ -989,16 +741,14 @@ function ListesPareChocs({
           liste_id: l.id,
           titre: `Commande pare-chocs Réf. ${refListe(l.numero)}`,
           total_rmb: t.rmb || null,
-          total_eur: t.eur || null,
+          total_eur: t.eur || null
         }}
         fournisseurs={d.fournisseurs || []}
         onFermer={() => setCreer(false)}
         onEnregistre={() => {
           setCreer(false);
           onFermer();
-          window.dispatchEvent(
-            new CustomEvent("ouvrir-onglet", { detail: "acomptes" }),
-          );
+          window.dispatchEvent(new CustomEvent('ouvrir-onglet', { detail: 'acomptes' }));
         }}
       />
     );
@@ -1011,46 +761,28 @@ function ListesPareChocs({
         titre={`Réf. ${refListe(l.numero)}`}
         onFermer={() => setOuverte(null)}
         pied={
-          <button
-            type="button"
-            className="btn btn-rouge btn-plein"
-            onClick={() => onRemettre(items)}
-          >
+          <button type="button" className="btn btn-rouge btn-plein" onClick={() => onRemettre(items)}>
             Remettre ces pare-chocs dans la liste
           </button>
         }
       >
         <div className="details">
-          {l.type === "pdf" ? "PDF" : "Liste"} envoyée le {dateListe(l)} ·{" "}
-          {nb(l)} pare-choc{nb(l) > 1 ? "s" : ""} ({items.length} modèle
-          {items.length > 1 ? "s" : ""})
+          {l.type === 'pdf' ? 'PDF' : 'Liste'} envoyée le {dateListe(l)} · {nb(l)} pare-choc{nb(l) > 1 ? 's' : ''} ({items.length} modèle
+          {items.length > 1 ? 's' : ''})
         </div>
         {patron && acomptes && (
-          <div className="bloc" style={{ margin: "8px 0" }}>
+          <div className="bloc" style={{ margin: '8px 0' }}>
             {acomptes.length ? (
               <>
                 <div className="aide" style={{ marginTop: 0 }}>
-                  Acompte déjà créé :{" "}
-                  {acomptes.map((a) => a.fournisseur_nom).join(", ")}
+                  Acompte déjà créé : {acomptes.map((a) => a.fournisseur_nom).join(', ')}
                 </div>
-                <button
-                  type="button"
-                  className="btn btn-plein"
-                  onClick={() =>
-                    window.dispatchEvent(
-                      new CustomEvent("ouvrir-onglet", { detail: "acomptes" }),
-                    )
-                  }
-                >
+                <button type="button" className="btn btn-plein" onClick={() => window.dispatchEvent(new CustomEvent('ouvrir-onglet', { detail: 'acomptes' }))}>
                   Voir dans l’onglet Acomptes
                 </button>
               </>
             ) : (
-              <button
-                type="button"
-                className="btn btn-noir btn-plein"
-                onClick={() => setCreer(true)}
-              >
+              <button type="button" className="btn btn-noir btn-plein" onClick={() => setCreer(true)}>
                 💰 Créer l’acompte pour cette liste
               </button>
             )}
@@ -1060,11 +792,7 @@ function ListesPareChocs({
           {items.map((y, i) => (
             <div key={i} className="carte">
               <div className="corps" style={{ fontSize: 14 }}>
-                {i + 1}.{" "}
-                {ligneTexte(
-                  { ...y, quantite: y.qte || y.quantite },
-                  { prix: true },
-                )}
+                {i + 1}. {ligneTexte({ ...y, quantite: y.qte || y.quantite }, { prix: true })}
               </div>
             </div>
           ))}
@@ -1074,14 +802,9 @@ function ListesPareChocs({
           className="btn btn-danger btn-plein"
           style={{ marginTop: 12 }}
           onClick={async () => {
-            if (!window.confirm("Supprimer cette liste de l’historique ?"))
-              return;
-            const { error } = await supabase
-              .from("listes_commande")
-              .delete()
-              .eq("id", l.id);
-            if (error)
-              return window.alert(`Suppression impossible : ${error.message}`);
+            if (!window.confirm('Supprimer cette liste de l’historique ?')) return;
+            const { error } = await supabase.from('listes_commande').delete().eq('id', l.id);
+            if (error) return window.alert(`Suppression impossible : ${error.message}`);
             onChange(listes.filter((x) => x.id !== l.id));
             setOuverte(null);
           }}
@@ -1094,32 +817,17 @@ function ListesPareChocs({
 
   return (
     <Feuille titre="Listes de pare-chocs envoyées" onFermer={onFermer}>
-      {!listes.length && (
-        <Vide
-          titre="Aucune liste envoyée"
-          texte="La prochaine liste de pare-chocs envoyée apparaîtra ici avec sa référence."
-        />
-      )}
+      {!listes.length && <Vide titre="Aucune liste envoyée" texte="La prochaine liste de pare-chocs envoyée apparaîtra ici avec sa référence." />}
       <div className="liste">
         {listes.map((x) => (
-          <button
-            type="button"
-            className="carte"
-            key={x.id}
-            onClick={() => setOuverte(x.id)}
-            style={{ textAlign: "left", width: "100%" }}
-          >
+          <button type="button" className="carte" key={x.id} onClick={() => setOuverte(x.id)} style={{ textAlign: 'left', width: '100%' }}>
             <div className="corps">
               <div className="titre">
                 Réf. {refListe(x.numero)}
-                {x.nom ? ` · ${x.nom}` : ""}
+                {x.nom ? ` · ${x.nom}` : ''}
               </div>
-              <div
-                style={{ fontSize: 13, color: "var(--texte-2)", marginTop: 3 }}
-              >
-                {x.type === "pdf" ? "PDF" : "Liste"} · {dateListe(x)} · {nb(x)}{" "}
-                pare-choc{nb(x) > 1 ? "s" : ""} ({(x.phares || []).length}{" "}
-                modèle{(x.phares || []).length > 1 ? "s" : ""})
+              <div style={{ fontSize: 13, color: 'var(--texte-2)', marginTop: 3 }}>
+                {x.type === 'pdf' ? 'PDF' : 'Liste'} · {dateListe(x)} · {nb(x)} pare-choc{nb(x) > 1 ? 's' : ''} ({(x.phares || []).length} modèle{(x.phares || []).length > 1 ? 's' : ''})
               </div>
             </div>
           </button>

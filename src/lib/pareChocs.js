@@ -178,6 +178,16 @@ export function totaux(lignes) {
   return { rmb, eur, sansRmb, sansEur, nb };
 }
 
+// Champ « année » du site : « A6 (4B) PHASE 1 06/1997-07/2001 » ou « CLASSE S W222 PHASE 2 DEPUIS 09/2017 »
+export function datesAnnee(txt) {
+  const t = String(txt || '');
+  const plage = t.match(/(\d{2})\/(\d{4})\s*[-–—à]+\s*(\d{2})\/(\d{4})/);
+  if (plage) return { debut: `${plage[1]}/${plage[2]}`, fin: `${plage[3]}/${plage[4]}` };
+  const depuis = t.match(/(?:depuis|partir d[eu]?)\s*(\d{2})\/(\d{4})/i);
+  if (depuis) return { debut: `${depuis[1]}/${depuis[2]}`, fin: null };
+  return null;
+}
+
 // Avant d'abord, puis arrière (l'ordre d'ajout est gardé dans chaque groupe)
 export const trierParPosition = (lignes) => [...lignes.filter((l) => l.position !== 'arriere'), ...lignes.filter((l) => l.position === 'arriere')];
 

@@ -20,7 +20,9 @@ async function jetonShopify(boutique: string) {
 
 const Q = `query($q: String) {
   products(first: 60, query: $q, sortKey: TITLE) {
-    nodes { id title vendor productType totalInventory variants(first: 1) { nodes { sku } } }
+    nodes { id title vendor productType totalInventory variants(first: 1) { nodes { sku } }
+      annee: metafield(namespace: "custom", key: "ann_e") { value }
+      refOe: metafield(namespace: "custom", key: "reference_constructeur_mpn_") { value } }
   }
 }`;
 
@@ -60,7 +62,7 @@ Deno.serve(async (req) => {
     const produits = d.data.products.nodes
       .filter((p: { title: string }) => /pare.?chocs?/i.test(p.title))
       .filter((p: { title: string; productType: string }) => !position || positionDe(p.title, p.productType) === position)
-      .map((p: { id: string; title: string; vendor: string; productType: string; totalInventory: number; variants: { nodes: { sku: string | null }[] } }) => ({
+      .map((p: { id: string; title: string; vendor: string; productType: string; totalInventory: number; variants: { nodes: { sku: string | null }[] }; annee: { value: string } | null; refOe: { value: string } | null }) => ({
         id: p.id.split("/").pop(),
         titre: p.title,
         marque: p.vendor,
@@ -68,6 +70,8 @@ Deno.serve(async (req) => {
         position: positionDe(p.title, p.productType),
         stock: p.totalInventory,
         sku: p.variants.nodes[0]?.sku ?? null,
+        annee: p.annee?.value ?? null, // ex. « A6 (4B) PHASE 1 06/1997-07/2001 » ou « … DEPUIS 09/2017 »
+        ref_oe: p.refOe?.value ?? null,
       }));
     return json({ produits });
   } catch (e) {
