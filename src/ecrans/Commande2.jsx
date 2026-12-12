@@ -24,7 +24,7 @@ export default function Commande2() {
   const [fiche, setFiche] = useState(null);
 
   async function charger() {
-    const { data, error } = await supabase.from('listes_commande').select('*').order('cree_le', { ascending: false }).limit(200);
+    const { data, error } = await supabase.from('listes_commande').select('*').eq('categorie', 'phares').order('cree_le', { ascending: false }).limit(200);
     if (error) return setErreur(navigator.onLine ? `Listes non chargées : ${error.message}` : 'Hors connexion : dernière version gardée sur le téléphone.');
     setErreur('');
     setListes(data || []);

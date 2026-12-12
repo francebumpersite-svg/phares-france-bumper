@@ -13,6 +13,7 @@ import { Ruptures, MeilleuresVentes } from './ecrans/Shopify.jsx';
 import Dropshipping, { VueChine } from './ecrans/Dropshipping.jsx';
 import Retours from './ecrans/Retours.jsx';
 import Acomptes from './ecrans/Acomptes.jsx';
+import PareChocs from './ecrans/PareChocs.jsx';
 import VenteVendeur from './ecrans/VenteVendeur.jsx';
 import Reglages from './ecrans/Reglages.jsx';
 import Homologation from './ecrans/Homologation.jsx';
@@ -86,6 +87,8 @@ function Coque() {
     if (acces) base = [{ id: 'fournisseurs', label: 'Fournisseurs', vedette: true }, ...base];
     // Chiffre d'affaires : seulement le patron
     if (patron) ajouter({ id: 'chiffre', label: "Chiffre d'affaires" });
+    // Commande pare-chocs (Chine) : administrateurs et Moussa
+    if (role === 'admin' || role === 'chine') ajouter({ id: 'pare_chocs', label: 'Commande pare-chocs' });
     // Acomptes fournisseurs : seulement le patron
     if (patron) ajouter({ id: 'acomptes', label: 'Acomptes' });
     // Homologation phares : pour tout le monde (aussi Moussa)
@@ -272,6 +275,7 @@ function Coque() {
       {actif === 'meilleures_ventes' && <MeilleuresVentes />}
       {actif === 'retours' && <Retours />}
       {actif === 'acomptes' && patron && <Acomptes />}
+      {actif === 'pare_chocs' && (role === 'admin' || role === 'chine') && <PareChocs />}
       {actif === 'homologation' && <Homologation />}
       {actif === 'etiquettes' && (
         <Suspense fallback={<p style={{ padding: 16 }}>Chargement…</p>}>

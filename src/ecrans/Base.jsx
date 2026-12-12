@@ -64,7 +64,7 @@ export default function Base({ mode }) {
   const peutEnvoyer = ['admin', 'chine'].includes(d.profil?.role);
   const voitListes = ['admin', 'chine', 'lecteur'].includes(d.profil?.role);
   async function chargerListes() {
-    const { data } = await supabase.from('listes_commande').select('*').order('cree_le', { ascending: false }).limit(200);
+    const { data } = await supabase.from('listes_commande').select('*').eq('categorie', 'phares').order('cree_le', { ascending: false }).limit(200);
     if (data) setListes(data);
   }
   useEffect(() => {
@@ -1041,7 +1041,7 @@ async function listePdf(phares, setEtat, avecRef = true, prix = null, totalSeul 
 
 // Envoi par le menu Partager (WhatsApp, WeChat…). Appelé directement par l'appui sur « Envoyer » :
 // l'iPhone refuse d'ouvrir le partage si on a attendu la préparation (photos, PDF) entre l'appui et l'envoi.
-async function envoyerPret(pret) {
+export async function envoyerPret(pret) {
   try {
     if (pret.fichiers.length && navigator.canShare?.({ files: pret.fichiers })) {
       await navigator.share(pret.texte ? { files: pret.fichiers, text: pret.texte } : { files: pret.fichiers, title: pret.titre });

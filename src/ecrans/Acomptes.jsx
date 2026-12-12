@@ -13,7 +13,8 @@ const texteListe = (l) => {
   if (!l) return '';
   const n = nbPhares(l);
   const m = (l.phares || []).length;
-  return `Réf. ${refListe(l.numero)} · ${n} phare${n > 1 ? 's' : ''} (${m} modèle${m > 1 ? 's' : ''})`;
+  const mot = l.categorie === 'pare_chocs' ? 'pare-choc' : 'phare';
+  return `Réf. ${refListe(l.numero)} · ${n} ${mot}${n > 1 ? 's' : ''} (${m} modèle${m > 1 ? 's' : ''})`;
 };
 
 const n2 = (v) => (v === '' || v == null || Number.isNaN(Number(v)) ? null : Math.round(Number(String(v).replace(',', '.')) * 100) / 100);
@@ -42,7 +43,7 @@ function bilan(c) {
 }
 
 // Deux cases ¥ / € : la case vide (ou déjà calculée) se remplit avec notre taux quand on tape dans l'autre
-function DeuxMontants({ rmb, eur, onChange, labelRmb = 'Montant en ¥', labelEur = 'Montant en €' }) {
+export function DeuxMontants({ rmb, eur, onChange, labelRmb = 'Montant en ¥', labelEur = 'Montant en €' }) {
   const taux = tauxEurYuan();
   const [auto, setAuto] = useState(null); // 'eur' ou 'rmb' : la case remplie par le calcul
   const conv = (v, versEur) => {
@@ -93,7 +94,7 @@ export default function Acomptes() {
   async function charger() {
     const { data, error } = await supabase
       .from('commandes_fournisseur')
-      .select('*, versements:versements_fournisseur(*), liste:listes_commande(id, numero, nom, cree_le, phares)')
+      .select('*, versements:versements_fournisseur(*), liste:listes_commande(id, numero, nom, cree_le, phares, categorie)')
       .order('cree_le', { ascending: false });
     if (error) return setErreur(error.message);
     setErreur('');
@@ -270,7 +271,7 @@ export function FicheCommande({ c, initial, fournisseurs, onFermer, onEnregistre
   useEffect(() => {
     supabase
       .from('listes_commande')
-      .select('id, numero, nom, cree_le, phares')
+      .select('id, numero, nom, cree_le, phares, categorie')
       .order('numero', { ascending: false })
       .limit(200)
       .then(({ data }) => data && setListes(data));
