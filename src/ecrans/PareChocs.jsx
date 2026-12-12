@@ -58,12 +58,23 @@ export default function PareChocs() {
   const [pret, setPret] = useState(null);
   const [historique, setHistorique] = useState(false);
   const [listes, setListes] = useState([]);
+  const [stats, setStats] = useState({}); // indicateurs par fiche du site : rupture totale, best-seller
+  const [seulRuptures, setSeulRuptures] = useState(false);
+
+  // Indicateurs (stock du modèle, best-sellers) : recalculés côté serveur au plus toutes les 6 h
+  async function chargerStats(ids) {
+    const liste = [...new Set(ids.filter(Boolean))];
+    if (!liste.length) return;
+    const { data } = await supabase.from('pare_chocs_stats').select('*').in('produit_id', liste);
+    if (data) setStats((s) => ({ ...s, ...Object.fromEntries(data.map((x) => [x.produit_id, x])) }));
+  }
 
   async function charger() {
     const { data, error } = await supabase.from('pare_chocs_commande').select('*').order('cree_le');
     if (error) return setErreur(error.message);
     setErreur('');
     setLignes(data || []);
+    chargerStats((data || []).map((l) => l.shopify_id));
   }
   async function chargerListes() {
     const { data } = await supabase.from('listes_commande').select('*').eq('categorie', 'pare_chocs').order('cree_le', { ascending: false }).limit(200);
@@ -72,6 +83,20 @@ export default function PareChocs() {
   useEffect(() => {
     charger();
     chargerListes();
+    // Calcul des indicateurs en plusieurs petits appels (au plus toutes les 6 h), puis on recharge
+    (async () => {
+      try {
+        for (let i = 0; i < 25; i++) {
+          const r = await appelFonction('stats-pare-chocs', {});
+          if (!r?.suite) {
+            if (!r?.deja) charger();
+            break;
+          }
+        }
+      } catch {
+        /* indicateurs indisponibles : l'onglet marche quand même */
+      }
+    })();
   }, []);
 
   async function chercher(e, position = pos) {
@@ -81,6 +106,7 @@ export default function PareChocs() {
     try {
       const r = await appelFonction('recherche-pare-chocs', { q, position });
       setResultats(r.produits || []);
+      chargerStats((r.produits || []).map((p) => p.id));
     } catch (err) {
       setResultats([]);
       window.alert(`Recherche impossible : ${err.message}`);
@@ -225,42 +251,54 @@ export default function PareChocs() {
               </button>
             </div>
             {!resultats.length && <div className="aide">Rien trouvé. Essaie avec moins de mots (ex. « clio 5 »).</div>}
+            {resultats.length > 0 && (
+              <div className="ligne-r" style={{ margin: '0 0 8px' }}>
+                <span>
+                  Voir seulement les ruptures
+                  <small>{resultats.filter((p) => (stats[p.id]?.stock ?? p.stock) <= 0).length} en rupture dans cette recherche</small>
+                </span>
+                <Interrupteur actif={seulRuptures} label="Voir seulement les ruptures" onChange={setSeulRuptures} />
+              </div>
+            )}
             <div className="liste" style={{ gap: 6 }}>
-              {resultats.map((p) => {
-                const deja = (lignes || []).some((l) => l.shopify_id === p.id);
-                return (
-                  <div key={p.id} className="carte" style={{ alignItems: 'center' }}>
-                    <div className="corps">
-                      <div style={{ fontSize: 14, fontWeight: 600 }}>{p.titre}</div>
-                      <div
-                        style={{
-                          fontSize: 12,
-                          color: 'var(--texte-2)',
-                          display: 'flex',
-                          gap: 6,
-                          alignItems: 'center',
-                          marginTop: 2
-                        }}
-                      >
-                        <span
-                          className="pastille"
+              {resultats
+                .filter((p) => !seulRuptures || (stats[p.id]?.stock ?? p.stock) <= 0)
+                .map((p) => {
+                  const deja = (lignes || []).some((l) => l.shopify_id === p.id);
+                  return (
+                    <div key={p.id} className="carte" style={{ alignItems: 'center' }}>
+                      <div className="corps">
+                        <div style={{ fontSize: 14, fontWeight: 600 }}>{p.titre}</div>
+                        <div
                           style={{
-                            background: p.position === 'arriere' ? '#333' : '#c92a2a',
-                            color: '#fff',
-                            fontWeight: 700
+                            fontSize: 12,
+                            color: 'var(--texte-2)',
+                            display: 'flex',
+                            gap: 6,
+                            alignItems: 'center',
+                            marginTop: 2
                           }}
                         >
-                          {p.position === 'arriere' ? 'ARRIÈRE' : 'AVANT'}
-                        </span>
-                        Stock site : {p.stock ?? '—'}
+                          <span
+                            className="pastille"
+                            style={{
+                              background: p.position === 'arriere' ? '#333' : '#c92a2a',
+                              color: '#fff',
+                              fontWeight: 700
+                            }}
+                          >
+                            {p.position === 'arriere' ? 'ARRIÈRE' : 'AVANT'}
+                          </span>
+                          Stock site : {p.stock ?? '—'}
+                        </div>
+                        <Indicateurs stock={p.stock} stat={stats[p.id]} />
                       </div>
+                      <button type="button" className={deja ? 'btn' : 'btn btn-rouge'} style={{ height: 36, padding: '0 12px', fontSize: 13 }} onClick={() => ajouterDuSite(p)}>
+                        {deja ? '+ Encore' : '+ Ajouter'}
+                      </button>
                     </div>
-                    <button type="button" className={deja ? 'btn' : 'btn btn-rouge'} style={{ height: 36, padding: '0 12px', fontSize: 13 }} onClick={() => ajouterDuSite(p)}>
-                      {deja ? '+ Encore' : '+ Ajouter'}
-                    </button>
-                  </div>
-                );
-              })}
+                  );
+                })}
             </div>
           </div>
         )}
@@ -375,8 +413,9 @@ export default function PareChocs() {
                     <span className="pastille">{texteLivre(l)}</span>
                     {l.ref && <span className="pastille">Réf. {l.ref}</span>}
                     {textePrix(l) && <span className="pastille">{textePrix(l)}</span>}
-                    {l.stock_site != null && <span className="pastille">Stock site : {l.stock_site}</span>}
+                    {(stats[l.shopify_id]?.stock ?? l.stock_site) != null && <span className="pastille">Stock site : {stats[l.shopify_id]?.stock ?? l.stock_site}</span>}
                   </div>
+                  {l.shopify_id && <Indicateurs stock={stats[l.shopify_id]?.stock ?? l.stock_site} stat={stats[l.shopify_id]} />}
                 </button>
                 <div
                   style={{
@@ -834,5 +873,46 @@ function ListesPareChocs({ listes, patron, d, onChange, onFermer, onRemettre }) 
         ))}
       </div>
     </Feuille>
+  );
+}
+
+// Pastilles bien visibles : rupture (gros point rouge), URGENT (plus aucun stock sur ce modèle), best-seller (étoile)
+function Indicateurs({ stock, stat }) {
+  const rupture = stock != null && stock <= 0;
+  const totale = !!stat && stat.stock_groupe <= 0;
+  if (!rupture && !totale && !stat?.best) return null;
+  return (
+    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 6 }}>
+      {totale ? (
+        <span
+          style={{
+            background: '#e03131',
+            color: '#fff',
+            fontWeight: 900,
+            fontSize: 13,
+            padding: '5px 10px',
+            borderRadius: 8,
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: 6,
+            boxShadow: '0 0 0 3px #ffc9c9'
+          }}
+        >
+          🚨 URGENT · plus aucun en stock sur ce modèle
+        </span>
+      ) : (
+        rupture && (
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 800, fontSize: 13, color: '#c92a2a' }}>
+            <span style={{ width: 16, height: 16, borderRadius: '50%', background: '#e03131', display: 'inline-block', boxShadow: '0 0 0 3px #ffe3e3' }} />
+            Rupture
+          </span>
+        )
+      )}
+      {stat?.best && (
+        <span style={{ background: '#fcc419', color: '#3b2f00', fontWeight: 800, fontSize: 13, padding: '5px 10px', borderRadius: 8 }}>
+          ⭐ Best-seller{stat.ventes_groupe ? ` · ${stat.ventes_groupe} vendus en ligne` : ''}
+        </span>
+      )}
+    </div>
   );
 }

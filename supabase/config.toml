@@ -17,3 +17,6 @@ verify_jwt = false
 
 [functions.recherche-pare-chocs]
 verify_jwt = false
+
+[functions.stats-pare-chocs]
+verify_jwt = false
