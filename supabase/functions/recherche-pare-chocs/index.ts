@@ -24,19 +24,30 @@ const Q = `query($q: String) {
   }
 }`;
 
+// Avant ou arrière : d'abord le type de produit, sinon le début du titre (« Pare-choc arrière … »)
+function positionDe(titre: string, type: string) {
+  const t = `${type || ""}`.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  if (/arriere/.test(t)) return "arriere";
+  if (/avant/.test(t)) return "avant";
+  const d = titre.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  return /^pare.?chocs?\s+arriere/.test(d) ? "arriere" : "avant";
+}
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
   try {
     const sb = admin();
     const moi = await appelant(req, sb);
     if (!moi || !["admin", "chine"].includes(moi.role)) return json({ erreur: "Accès refusé" }, 403);
-    const { q } = await req.json().catch(() => ({ q: "" }));
+    const { q, position } = await req.json().catch(() => ({ q: "", position: "" }));
     // Mots tapés (« clio 5 avant ») : chacun doit se trouver dans le titre
     const mots = String(q || "")
       .normalize("NFD").replace(/[̀-ͯ]/g, "")
       .replace(/[^a-zA-Z0-9 ]/g, " ").split(/\s+/).filter((m) => m.length > 0).slice(0, 6);
     if (!mots.length) return json({ produits: [] });
-    const filtre = `status:active AND title:pare* AND ${mots.map((m) => `title:*${m}*`).join(" AND ")}`;
+    // Avant / arrière choisi dans l'appli : on ne garde que ceux-là
+    const pos = position === "avant" ? " AND title:*avant*" : position === "arriere" ? " AND (title:*arriere* OR title:*arrière*)" : "";
+    const filtre = `status:active AND title:pare* AND ${mots.map((m) => `title:*${m}*`).join(" AND ")}${pos}`;
     const boutique = (Deno.env.get("SHOPIFY_SHOP") ?? "").replace(/\.myshopify\.com$/, "").trim();
     const jeton = await jetonShopify(boutique);
     const r = await fetch(`https://${boutique}.myshopify.com/admin/api/${VERSION_API}/graphql.json`, {
@@ -48,11 +59,13 @@ Deno.serve(async (req) => {
     if (d.errors) throw new Error(JSON.stringify(d.errors));
     const produits = d.data.products.nodes
       .filter((p: { title: string }) => /pare.?chocs?/i.test(p.title))
+      .filter((p: { title: string; productType: string }) => !position || positionDe(p.title, p.productType) === position)
       .map((p: { id: string; title: string; vendor: string; productType: string; totalInventory: number; variants: { nodes: { sku: string | null }[] } }) => ({
         id: p.id.split("/").pop(),
         titre: p.title,
         marque: p.vendor,
         type: p.productType,
+        position: positionDe(p.title, p.productType),
         stock: p.totalInventory,
         sku: p.variants.nodes[0]?.sku ?? null,
       }));

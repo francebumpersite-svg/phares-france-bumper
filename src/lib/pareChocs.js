@@ -178,16 +178,31 @@ export function totaux(lignes) {
   return { rmb, eur, sansRmb, sansEur, nb };
 }
 
-export function texteListe(lignes, { prix = false, ref = '' } = {}) {
+// Avant d'abord, puis arrière (l'ordre d'ajout est gardé dans chaque groupe)
+export const trierParPosition = (lignes) => [...lignes.filter((l) => l.position !== 'arriere'), ...lignes.filter((l) => l.position === 'arriere')];
+
+export function texteListe(lignesBrutes, { prix = false, ref = '' } = {}) {
+  const lignes = trierParPosition(lignesBrutes);
   const t = totaux(lignes);
   const out = [`France Bumper — commande pare-chocs${ref ? ` — Réf. ${ref}` : ''} — ${new Date().toLocaleDateString('fr-FR')}`, `${t.nb} pare-choc${t.nb > 1 ? 's' : ''} (${lignes.length} modèle${lignes.length > 1 ? 's' : ''})`, ''];
-  lignes.forEach((l, i) => out.push(`${i + 1}. ${ligneTexte(l, { prix })}`));
+  let groupe = null;
+  lignes.forEach((l, i) => {
+    const g = l.position === 'arriere' ? 'arriere' : 'avant';
+    if (g !== groupe) {
+      const n = lignes.filter((x) => (x.position === 'arriere' ? 'arriere' : 'avant') === g).reduce((s, x) => s + (Number(x.quantite) || 0), 0);
+      if (groupe) out.push('');
+      out.push(`=== PARE-CHOCS ${g === 'arriere' ? 'ARRIÈRE' : 'AVANT'} (${n}) ===`);
+      groupe = g;
+    }
+    out.push(`${i + 1}. ${ligneTexte(l, { prix })}`);
+  });
   if (prix) out.push('', `Total : ${yuan(t.rmb)} · ${euro(t.eur)}${t.sansRmb || t.sansEur ? ' (hors lignes sans prix)' : ''}`);
   return out.join('\n');
 }
 
 // PDF simple, sans photo
-export async function pdfListe(lignes, { prix = false, ref = '' } = {}) {
+export async function pdfListe(lignesBrutes, { prix = false, ref = '' } = {}) {
+  const lignes = trierParPosition(lignesBrutes);
   const { jsPDF } = await import('jspdf');
   const doc = new jsPDF({ unit: 'mm', format: 'a4' });
   const L = 210;
@@ -220,7 +235,26 @@ export async function pdfListe(lignes, { prix = false, ref = '' } = {}) {
     doc.text(`Total : ${yuan(t.rmb)}  ·  ${euro(t.eur)}`, m, y);
     y += 7;
   }
+  let groupe = null;
   for (const [i, l] of lignes.entries()) {
+    const g = l.position === 'arriere' ? 'arriere' : 'avant';
+    if (g !== groupe) {
+      if (y + 22 > H - m) {
+        doc.addPage();
+        page += 1;
+        entete();
+        y = 26;
+      }
+      const n = lignes.filter((x) => (x.position === 'arriere' ? 'arriere' : 'avant') === g).reduce((s, x) => s + (Number(x.quantite) || 0), 0);
+      doc.setFillColor(g === 'arriere' ? 40 : 201, g === 'arriere' ? 40 : 42, g === 'arriere' ? 40 : 42);
+      doc.rect(m, y, L - 2 * m, 8, 'F');
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(11);
+      doc.setTextColor(255, 255, 255);
+      doc.text(`PARE-CHOCS ${g === 'arriere' ? 'ARRIÈRE' : 'AVANT'} (${n})`, m + 3, y + 5.6);
+      y += 11;
+      groupe = g;
+    }
     const titre = `${i + 1}. ${[l.marque, l.modele].filter(Boolean).join(' ')} — ${libPosition(l.position)}`;
     const details = [
       textePeriode(l) ? `Période : ${textePeriode(l)}` : '',
