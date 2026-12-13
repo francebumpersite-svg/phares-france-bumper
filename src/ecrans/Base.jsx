@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { srcPhoto, useDonnees } from '../lib/donnees.jsx';
 import { supabase } from '../lib/supabase.js';
-import { libelleCote, margeMarche, niveauMarge, nombre, qte, refListe } from '../lib/outils.js';
+import { libelleCote, margeMarche, niveauMarge, nombre, normaliser, qte, refListe } from '../lib/outils.js';
 import { FicheCommande } from './Acomptes.jsx';
 import { BarreFiltres, Champ, Feuille, Interrupteur, Segments, Vide, Vignette, useFiltres } from '../composants/ui.jsx';
 import FichePhare, { CartePhare } from './FichePhare.jsx';
@@ -73,17 +73,7 @@ export default function Base({ mode }) {
   }, [mode, voitListes]);
   async function enregistrerListe(envoi, type, ref) {
     if (!peutEnvoyer || !envoi.length) return;
-    const copie = envoi.map((p) => ({
-      id: p.id,
-      qte: qte(p),
-      marque: p.marque || '',
-      modele: p.modele || '',
-      annees: p.annees || '',
-      cote: p.cote || '',
-      type_eclairage: p.type_eclairage || '',
-      ref_oe: p.ref_oe || '',
-      photo: p.photos?.[0] || p.photos_fiche?.[0] || null
-    }));
+    const copie = envoi.map((p) => copiePhare(p));
     // Enregistrée AVANT d'ouvrir WhatsApp : une fois l'appli en arrière-plan, l'iPhone coupe le réseau (« Load failed »).
     // 3 essais si la connexion flanche.
     let derniere = null;
@@ -468,6 +458,8 @@ function analyser(texte) {
 
 const LIGNE_PETITE = { fontSize: 13, color: 'var(--texte-2)', marginTop: 3 };
 
+const dateFr = (t) =>
+  new Date(t).toLocaleString('fr-FR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }).replace(' ', ' à ');
 const dateListe = (l) =>
   new Date(l.cree_le).toLocaleString('fr-FR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }).replace(' ', ' à ');
 
@@ -485,7 +477,9 @@ function ListesEnvoyees({ listes, d, voitPrix, onFermer, onChange, onOuvrir, onS
   const patron = role === 'admin' && !!d.profil?.est_patron;
   const [acomptes, setAcomptes] = useState(null); // commandes (onglet Acomptes) reliées à la liste ouverte
   const [creer, setCreer] = useState(false);
+  const [edition, setEdition] = useState(false);
   useEffect(() => {
+    setEdition(false);
     setAcomptes(null);
     if (!patron || !ouverte) return;
     supabase
@@ -505,6 +499,19 @@ function ListesEnvoyees({ listes, d, voitPrix, onFermer, onChange, onOuvrir, onS
           setCreer(false);
           onFermer();
           window.dispatchEvent(new CustomEvent('ouvrir-onglet', { detail: 'acomptes' }));
+        }}
+      />
+    );
+  }
+  if (l && edition) {
+    return (
+      <ModifierListe
+        l={l}
+        d={d}
+        onFermer={() => setEdition(false)}
+        onEnregistre={(maj) => {
+          onChange(listes.map((x) => (x.id === l.id ? { ...x, ...maj } : x)));
+          setEdition(false);
         }}
       />
     );
@@ -560,7 +567,13 @@ function ListesEnvoyees({ listes, d, voitPrix, onFermer, onChange, onOuvrir, onS
           {l.type === 'pdf' ? 'PDF' : 'Liste'} envoyée le {dateListe(l)}
           {nomEquipe[l.par] ? ` par ${nomEquipe[l.par]}` : ''} · {nbPhares(l)} phare{nbPhares(l) > 1 ? 's' : ''} ({items.length} modèle{items.length > 1 ? 's' : ''})
           {l.avec_ref ? '' : ' · sans références'}
+          {l.modifie_le ? ` · modifiée le ${dateFr(l.modifie_le)}` : ''}
         </div>
+        {peutModifier && (
+          <button type="button" className="btn btn-noir btn-plein" style={{ margin: '8px 0' }} onClick={() => setEdition(true)}>
+            ✏️ Modifier la liste (phares, quantités, réf.)
+          </button>
+        )}
         {voitPrix && <div className="aide" style={{ fontWeight: 700 }}>Total aux prix actuels : {prixTexte(total(l))}</div>}
         {patron && acomptes && (
           <div className="bloc" style={{ margin: '8px 0' }}>
@@ -636,6 +649,7 @@ function ListesEnvoyees({ listes, d, voitPrix, onFermer, onChange, onOuvrir, onS
                 {x.type === 'pdf' ? 'PDF' : 'Liste'} · {dateListe(x)}
                 {nomEquipe[x.par] ? ` · ${nomEquipe[x.par]}` : ''}
               </div>
+              {x.modifie_le && <div style={LIGNE_PETITE}>✏️ Modifiée le {dateFr(x.modifie_le)}</div>}
               <div style={LIGNE_PETITE}>
                 {nbPhares(x)} phare{nbPhares(x) > 1 ? 's' : ''} ({(x.phares || []).length} modèle{(x.phares || []).length > 1 ? 's' : ''})
                 {voitPrix ? ` · ${prixTexte(total(x))}` : ''}
@@ -648,6 +662,167 @@ function ListesEnvoyees({ listes, d, voitPrix, onFermer, onChange, onOuvrir, onS
   );
 }
 
+// Copie d'un phare dans une liste envoyée (jamais de prix ici)
+const copiePhare = (p, q = qte(p)) => ({
+  id: p.id,
+  qte: q,
+  marque: p.marque || '',
+  modele: p.modele || '',
+  annees: p.annees || '',
+  cote: p.cote || '',
+  type_eclairage: p.type_eclairage || '',
+  ref_oe: p.ref_oe || '',
+  photo: p.photos?.[0] || p.photos_fiche?.[0] || null
+});
+
+// Modifier une liste déjà envoyée : quantités, réf., phares retirés ou ajoutés.
+// La liste est seulement enregistrée dans l'appli (rien n'est renvoyé au fournisseur) ; les fiches des phares ne changent pas.
+function ModifierListe({ l, d, onFermer, onEnregistre }) {
+  const [items, setItems] = useState(() => (l.phares || []).map((x) => ({ ...x })));
+  const [recherche, setRecherche] = useState('');
+  const [enCours, setEnCours] = useState(false);
+  const parId = useMemo(() => Object.fromEntries(d.phares.map((p) => [p.id, p])), [d.phares]);
+  const change = JSON.stringify(items) !== JSON.stringify(l.phares || []);
+  const majItem = (i, champs) => setItems((a) => a.map((x, j) => (j === i ? { ...x, ...champs } : x)));
+  const retirer = (i) => setItems((a) => a.filter((_, j) => j !== i));
+  const total = items.reduce((n, x) => n + (Number(x.qte) || 0), 0);
+
+  // Ajout : phares de Base Chine, Base 2 et Commande phare (pas ceux du site, ni les non compatibles), pas déjà dans la liste
+  const resultats = useMemo(() => {
+    const mots = normaliser(recherche).split(/\s+/).filter(Boolean);
+    if (!mots.length) return [];
+    const deja = new Set(items.map((x) => x.id));
+    const ok = d.phares.filter((p) => !p.non_compatible && (p.chine !== false || p.base2) && !deja.has(p.id));
+    const trouves = ok.filter((p) => {
+      const t = normaliser([p.marque, p.modele, p.annees, libelleCote(p.cote), p.type_eclairage, p.ref_oe].join(' '));
+      return mots.every((m) => t.includes(m));
+    });
+    return trierParModele(trouves).slice(0, 20);
+  }, [recherche, d.phares, items]);
+
+  function fermer() {
+    if (change && !window.confirm('Quitter sans enregistrer les modifications ?')) return;
+    onFermer();
+  }
+
+  async function enregistrer() {
+    if (!items.length) {
+      window.alert('La liste doit garder au moins un phare. Pour l’effacer, utilise « Supprimer cette liste de l’historique ».');
+      return;
+    }
+    const ids = new Set(items.map((x) => x.id));
+    const maj = {
+      phares: items.map((x) => ({ ...x, qte: Math.max(1, Math.round(Number(x.qte)) || 1), ref_oe: (x.ref_oe || '').trim() })),
+      // Commande 2 : on ne garde « contrôlé » que pour les phares encore dans la liste
+      controles: (l.controles || []).filter((id) => ids.has(id)),
+      modifie_le: new Date().toISOString()
+    };
+    setEnCours(true);
+    const { error } = await supabase.from('listes_commande').update(maj).eq('id', l.id);
+    setEnCours(false);
+    if (error) {
+      window.alert(navigator.onLine ? `Modifications non enregistrées : ${error.message}` : 'Hors connexion : modifications non enregistrées. Réessaie quand tu as du réseau.');
+      return;
+    }
+    onEnregistre(maj);
+  }
+
+  return (
+    <Feuille
+      titre={`Modifier ${l.numero ? `Réf. ${refListe(l.numero)}` : 'la liste'}`}
+      onFermer={fermer}
+      pied={
+        <div className="deux">
+          <button type="button" className="btn" onClick={fermer} disabled={enCours}>
+            Annuler
+          </button>
+          <button type="button" className="btn btn-rouge" onClick={enregistrer} disabled={enCours || !change}>
+            {enCours ? 'Enregistrement…' : 'Enregistrer'}
+          </button>
+        </div>
+      }
+    >
+      <div className="aide" style={{ marginTop: 0 }}>
+        Change les quantités ou les références, retire ou ajoute des phares, puis appuie sur « Enregistrer ». La liste est seulement mise à jour dans
+        l’appli : rien n’est renvoyé, et les fiches des phares ne changent pas.
+      </div>
+      <h2 className="groupe">
+        {total} phare{total > 1 ? 's' : ''} ({items.length} modèle{items.length > 1 ? 's' : ''})
+      </h2>
+      <div className="liste">
+        {items.map((x, i) => {
+          const p = parId[x.id];
+          const q = Number(x.qte) || 0;
+          return (
+            <div className="carte" key={`${x.id}-${i}`}>
+              <Vignette chemin={p?.photos?.[0] || p?.photos_fiche?.[0] || x.photo} taille={64} />
+              <div className="corps">
+                <div className="titre">
+                  {i + 1}. {[x.marque, x.modele].filter(Boolean).join(' ')}
+                </div>
+                <div style={LIGNE_PETITE}>{[x.annees, libelleCote(x.cote), x.type_eclairage].filter(Boolean).join(' · ')}</div>
+                <div style={{ marginTop: 6 }}>
+                  <Champ label="Réf.">
+                    <input value={x.ref_oe || ''} onChange={(e) => majItem(i, { ref_oe: e.target.value })} placeholder="Référence" />
+                  </Champ>
+                </div>
+                <div className="quantite" role="group" aria-label={`Quantité du phare ${i + 1}`}>
+                  <span className="lab">Quantité</span>
+                  <button type="button" aria-label="Enlever un" disabled={q <= 1} onClick={() => majItem(i, { qte: Math.max(1, q - 1) })}>
+                    −
+                  </button>
+                  <input
+                    inputMode="numeric"
+                    value={x.qte ?? ''}
+                    aria-label="Quantité"
+                    onChange={(e) => {
+                      const v = e.target.value.replace(/\D/g, '');
+                      majItem(i, { qte: v === '' ? '' : Math.min(999, parseInt(v, 10)) });
+                    }}
+                  />
+                  <button type="button" aria-label="Ajouter un" onClick={() => majItem(i, { qte: Math.min(999, q + 1) })}>
+                    +
+                  </button>
+                </div>
+                <button type="button" className="petit-bouton" style={{ marginTop: 8 }} onClick={() => retirer(i)}>
+                  Retirer de la liste
+                </button>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+      <div className="bloc" style={{ marginTop: 14 }}>
+        <div className="lab">Ajouter un phare à la liste</div>
+        <div className="recherche">
+          <input value={recherche} onChange={(e) => setRecherche(e.target.value)} placeholder="Marque, modèle, année, réf…" aria-label="Chercher un phare à ajouter" />
+        </div>
+        {recherche.trim() && !resultats.length && <div className="aide">Aucun phare trouvé.</div>}
+        <div className="liste" style={{ marginTop: 8 }}>
+          {resultats.map((p) => (
+            <button
+              type="button"
+              className="carte"
+              key={p.id}
+              style={{ textAlign: 'left', width: '100%' }}
+              onClick={() => {
+                setItems((a) => [...a, copiePhare(p, 1)]);
+                setRecherche('');
+              }}
+            >
+              <Vignette chemin={p.photos?.[0] || p.photos_fiche?.[0]} taille={48} />
+              <div className="corps">
+                <div className="titre">+ {[p.marque, p.modele].filter(Boolean).join(' ')}</div>
+                <div style={LIGNE_PETITE}>{[p.annees, libelleCote(p.cote), p.type_eclairage].filter(Boolean).join(' · ')}</div>
+                {p.ref_oe && <div className="ref">Réf. {p.ref_oe}</div>}
+              </div>
+            </button>
+          ))}
+        </div>
+      </div>
+    </Feuille>
+  );
+}
 function CollerListe({ onFermer, nonCompatible, base2 }) {
   const d = useDonnees();
   const sansPrive = d.profil?.role !== 'admin';
