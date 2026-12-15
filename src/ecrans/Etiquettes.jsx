@@ -313,20 +313,20 @@ function Fiche({ et, peutModifier, peutSupprimer, onRetour, onModifier, onDupliq
         )}
         <button
           type="button"
-          className="btn btn-rouge btn-plein etq-imprimer"
-          disabled={!pret || (horsEurope && !forcer)}
-          onClick={() => partagerFichier(pret.pdf, `${base}.pdf`, 'application/pdf')}
-        >
-          🖨️ {!pret ? 'Préparation…' : horsEurope && !forcer ? 'Imprimer (vérifie d’abord)' : 'Imprimer'}
-        </button>
-        <button
-          type="button"
-          className="btn btn-noir btn-plein"
-          style={{ marginTop: 8 }}
+          className="btn btn-rouge btn-plein"
           disabled={!pret || (horsEurope && !forcer)}
           onClick={() => partagerFichier(pret.jpg, `${base}.jpg`, 'image/jpeg')}
         >
-          🏷️ Imprimer sur la TSC (image)
+          🏷️ Imprimer sur la TSC
+        </button>
+        <button
+          type="button"
+          className="btn btn-plein etq-imprimer"
+          style={{ marginTop: 8 }}
+          disabled={!pret || (horsEurope && !forcer)}
+          onClick={() => partagerFichier(pret.pdf, `${base}.pdf`, 'application/pdf')}
+        >
+          🖨️ {!pret ? 'Préparation…' : horsEurope && !forcer ? 'Imprimer (vérifie d’abord)' : 'Autre imprimante (AirPrint / PDF)'}
         </button>
         <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 8, flexWrap: 'wrap', fontSize: 14 }}>
           <span>Rouleau dans la TSC :</span>
