@@ -450,6 +450,20 @@ export async function svgEnCanvas(svg, W, H, dpi = 600) {
   return noirEtBlanc(c, 150).canvas;
 }
 
+// Image légère pour l'imprimante TSC (appli TSC Mobile Utility / TSC Web Print) :
+// JPEG sur fond blanc, à la résolution de l'imprimante (300 dpi), sans transparence
+export function imageTsc(canvas, W, H, dpi = 300) {
+  const c = document.createElement('canvas');
+  c.width = Math.round((W / 25.4) * dpi);
+  c.height = Math.round((H / 25.4) * dpi);
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(0, 0, c.width, c.height);
+  ctx.imageSmoothingEnabled = true;
+  ctx.drawImage(canvas, 0, 0, c.width, c.height);
+  return new Promise((ok) => c.toBlob(ok, 'image/jpeg', 0.95));
+}
+
 // PDF à la taille exacte de l'étiquette, une page par exemplaire
 export async function pdfEtiquette(canvas, W, H, copies = 1) {
   const { jsPDF } = await import('jspdf');

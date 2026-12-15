@@ -33,6 +33,7 @@ import {
   nouvelleEtiquette,
   partagerFichier,
   pdfEtiquette,
+  imageTsc,
   redresser,
   orienterEtiquette,
   quartDeTour,
@@ -243,9 +244,9 @@ function Fiche({ et, peutModifier, peutSupprimer, onRetour, onModifier, onDupliq
         const images = await imagesPourImpression(et);
         const svg = await svgImpression(et, images);
         const canvas = await svgEnCanvas(svg, W, H);
-        const [pdf, png] = await Promise.all([pdfEtiquette(canvas, W, H, copies), canvasEnBlob(canvas)]);
+        const [pdf, png, jpg] = await Promise.all([pdfEtiquette(canvas, W, H, copies), canvasEnBlob(canvas), imageTsc(canvas, W, H)]);
         if (!fini) {
-          setPret({ pdf, png });
+          setPret({ pdf, png, jpg });
           setEtat('');
         }
       } catch (e) {
@@ -315,11 +316,22 @@ function Fiche({ et, peutModifier, peutSupprimer, onRetour, onModifier, onDupliq
         >
           🖨️ {!pret ? 'Préparation…' : horsEurope && !forcer ? 'Imprimer (vérifie d’abord)' : 'Imprimer'}
         </button>
+        <button
+          type="button"
+          className="btn btn-noir btn-plein"
+          style={{ marginTop: 8 }}
+          disabled={!pret || (horsEurope && !forcer)}
+          onClick={() => partagerFichier(pret.jpg, `${base}.jpg`, 'image/jpeg')}
+        >
+          🏷️ Imprimer sur la TSC (image)
+        </button>
         <div className="aide">
-          Dans le menu qui s’ouvre : <strong>Imprimer</strong> puis choisis la Brother (téléphone sur le même Wi-Fi), ou choisis l’appli <strong>Brother</strong>.
+          <strong>Imprimante TSC</strong> : appuie sur « Imprimer sur la TSC », puis choisis <strong>TSC Web Print</strong> (ou « Enregistrer l’image », puis dans TSC Mobile Utility : Print → File). Coche « Auto Resize » et mets 300dpi.
+          <br />
+          <strong>Autre imprimante</strong> : « Imprimer » puis choisis l’imprimante (AirPrint) ou son appli.
         </div>
         <button type="button" className="lien-btn" disabled={!pret} onClick={() => partagerFichier(pret.png, `${base}.png`, 'image/png')}>
-          Envoyer en image (pour l’appli Brother iPrint&Label)
+          Envoyer en image grande qualité (PNG)
         </button>
         {etat && <div className="aide">{etat}</div>}
       </div>
