@@ -2,9 +2,9 @@
 // Sert à l'écran (aperçu, éditeur) et à l'impression (même dessin, converti en image).
 import { forwardRef } from 'react';
 import { srcPhoto } from '../lib/donnees.jsx';
-import { POLICE, barresCodeBarre, boiteElement, cheminMatrice, contourGras, largeurTexte, matriceDataMatrix, niveauGras } from '../lib/etiquettes.js';
+import { POLICE, barresCodeBarre, boiteElement, zoneCodeBarre, cheminMatrice, contourGras, largeurTexte, matriceDataMatrix, niveauGras } from '../lib/etiquettes.js';
 
-function Element({ el, images, impression }) {
+function Element({ el, images, impression, tous }) {
   if (el.type === 'texte') {
     const t = Number(el.t) || 3;
     const base = el.y + t * 0.8;
@@ -65,7 +65,8 @@ function Element({ el, images, impression }) {
       if (i % 2 === 0) d += `M${x} 0h${w}v1h${-w}z`;
       x += w;
     });
-    return <path d={d} transform={`translate(${el.x} ${el.y}) scale(${k} ${el.h})`} fill="#000" shapeRendering="crispEdges" />;
+    const z = zoneCodeBarre(el, tous);
+    return <path d={d} transform={`translate(${el.x} ${z.y}) scale(${k} ${z.h})`} fill="#000" shapeRendering="crispEdges" />;
   }
   if (el.type === 'emark') {
     const d = Number(el.d) || 6;
@@ -131,7 +132,7 @@ const DessinEtiquette = forwardRef(function DessinEtiquette(
       <rect x={0} y={0} width={W} height={H} fill="#fff" onPointerDown={onFond} />
       {calque && !impression && <image href={calque} x={0} y={0} width={W} height={H} preserveAspectRatio="none" opacity={opaciteCalque} style={{ pointerEvents: 'none' }} />}
       {(et.elements || []).map((x) => (
-        <Element key={x.id} el={x} images={images} impression={impression} />
+        <Element key={x.id} el={x} images={images} impression={impression} tous={et.elements} />
       ))}
       {onElementDown &&
         (et.elements || []).map((x) => {

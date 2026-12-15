@@ -134,6 +134,30 @@ export function cheminMatrice(m) {
   return d;
 }
 
+// Code-barres : zone réellement dessinée. Si les barres touchent un texte écrit juste en dessous
+// (le numéro du code) ou juste au-dessus, on les raccourcit pour laisser un petit blanc.
+export function zoneCodeBarre(cb, elements) {
+  const marge = 0.4;
+  let haut = cb.y;
+  let bas = cb.y + cb.h;
+  for (const t of elements || []) {
+    if (t.type !== 'texte' || !t.texte) continue;
+    const tt = Number(t.t) || 3;
+    const l = largeurTexte(t);
+    const commun = Math.min(t.x + l, cb.x + cb.l) - Math.max(t.x, cb.x);
+    if (commun <= Math.min(l, cb.l) * 0.3) continue;
+    // Haut et bas des chiffres / majuscules (ligne de base à 0,8 × taille)
+    const dessus = t.y + tt * 0.08;
+    const dessous = t.y + tt * 0.8;
+    if (dessous + marge <= haut || dessus - marge >= bas) continue;
+    if ((dessus + dessous) / 2 >= cb.y + cb.h / 2) bas = Math.min(bas, dessus - marge);
+    else haut = Math.max(haut, dessous + marge);
+  }
+  // Trop serré : on garde le code-barres tel quel plutôt que de l'écraser
+  if (bas - haut < Math.max(2, cb.h * 0.4)) return { y: cb.y, h: cb.h };
+  return { y: haut, h: bas - haut };
+}
+
 // Hauteur réelle d'un élément (pour la sélection et les limites)
 export function boiteElement(el) {
   if (el.type === 'texte') return { x: el.x, y: el.y, l: largeurTexte(el), h: el.t };
@@ -361,6 +385,13 @@ export function elementsDepuisLecture({ analyse, codes, W, H }) {
       el.contenu = t;
       el.devine = true;
     }
+  }
+  // Barres raccourcies si elles touchent le numéro écrit dessous (ou un texte au-dessus)
+  for (const el of els) {
+    if (el.type !== 'codebarre') continue;
+    const z = zoneCodeBarre(el, els);
+    el.y = n1(z.y);
+    el.h = n1(z.h);
   }
   // Codes lus dans le téléphone mais pas repérés par Claude (ou Claude indisponible)
   for (const c of restants) {
