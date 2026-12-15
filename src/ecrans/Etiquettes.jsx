@@ -34,6 +34,8 @@ import {
   partagerFichier,
   pdfEtiquette,
   imageTsc,
+  lireRouleauTsc,
+  garderRouleauTsc,
   redresser,
   orienterEtiquette,
   quartDeTour,
@@ -229,6 +231,7 @@ function Fiche({ et, peutModifier, peutSupprimer, onRetour, onModifier, onDupliq
   const [etat, setEtat] = useState('');
   const [grande, setGrande] = useState(false);
   const [forcer, setForcer] = useState(false);
+  const [rouleau, setRouleau] = useState(() => lireRouleauTsc()); // taille du rouleau dans la TSC (mm)
   const horsEurope = et.marche && et.marche !== 'europe';
   const alertes = useMemo(() => avertissements(et), [et]);
   const W = Number(et.largeur_mm);
@@ -244,7 +247,7 @@ function Fiche({ et, peutModifier, peutSupprimer, onRetour, onModifier, onDupliq
         const images = await imagesPourImpression(et);
         const svg = await svgImpression(et, images);
         const canvas = await svgEnCanvas(svg, W, H);
-        const [pdf, png, jpg] = await Promise.all([pdfEtiquette(canvas, W, H, copies), canvasEnBlob(canvas), imageTsc(canvas, W, H)]);
+        const [pdf, png, jpg] = await Promise.all([pdfEtiquette(canvas, W, H, copies), canvasEnBlob(canvas), imageTsc(canvas, W, H, rouleau)]);
         if (!fini) {
           setPret({ pdf, png, jpg });
           setEtat('');
@@ -256,7 +259,7 @@ function Fiche({ et, peutModifier, peutSupprimer, onRetour, onModifier, onDupliq
     return () => {
       fini = true;
     };
-  }, [et, copies, W, H]);
+  }, [et, copies, W, H, rouleau]);
 
   const base = nomFichier(et) || 'Etiquette';
   return (
@@ -325,8 +328,40 @@ function Fiche({ et, peutModifier, peutSupprimer, onRetour, onModifier, onDupliq
         >
           🏷️ Imprimer sur la TSC (image)
         </button>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 8, flexWrap: 'wrap', fontSize: 14 }}>
+          <span>Rouleau dans la TSC :</span>
+          <input
+            inputMode="decimal"
+            aria-label="Largeur du rouleau en mm"
+            style={{ width: 64 }}
+            value={rouleau.l}
+            onChange={(e) => {
+              const r = { ...rouleau, l: e.target.value.replace(',', '.') };
+              setRouleau(r);
+              if (Number(r.l) > 0 && Number(r.h) > 0) garderRouleauTsc(r);
+            }}
+          />
+          <span>×</span>
+          <input
+            inputMode="decimal"
+            aria-label="Hauteur du rouleau en mm"
+            style={{ width: 64 }}
+            value={rouleau.h}
+            onChange={(e) => {
+              const r = { ...rouleau, h: e.target.value.replace(',', '.') };
+              setRouleau(r);
+              if (Number(r.l) > 0 && Number(r.h) > 0) garderRouleauTsc(r);
+            }}
+          />
+          <span>mm</span>
+        </div>
+        {W > 0 && H > 0 && (Number(rouleau.l) < W || Number(rouleau.h) < H) && (
+          <div className="aide" style={{ color: '#c92a2a' }}>
+            L’étiquette fait {W} × {H} mm : elle sera réduite à {Math.round(Math.min(Number(rouleau.l) / W, Number(rouleau.h) / H) * 100)} % pour tenir sur le rouleau de {rouleau.l} × {rouleau.h} mm. Pour la taille réelle, il faut un rouleau d’au moins {W} × {H} mm.
+          </div>
+        )}
         <div className="aide">
-          <strong>Imprimante TSC</strong> : appuie sur « Imprimer sur la TSC », puis choisis <strong>TSC Web Print</strong> (ou « Enregistrer l’image », puis dans TSC Mobile Utility : Print → File). Coche « Auto Resize » et mets 300dpi.
+          <strong>Imprimante TSC</strong> : appuie sur « Imprimer sur la TSC », puis choisis <strong>TSC Web Print</strong>. Coche « Auto Resize » et mets 300dpi.
           <br />
           <strong>Autre imprimante</strong> : « Imprimer » puis choisis l’imprimante (AirPrint) ou son appli.
         </div>

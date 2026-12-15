@@ -451,17 +451,42 @@ export async function svgEnCanvas(svg, W, H, dpi = 600) {
 }
 
 // Image légère pour l'imprimante TSC (appli TSC Mobile Utility / TSC Web Print) :
-// JPEG sur fond blanc, à la résolution de l'imprimante (300 dpi), sans transparence
-export function imageTsc(canvas, W, H, dpi = 300) {
+// JPEG sur fond blanc, à 300 dpi, AU FORMAT DU ROULEAU chargé dans la TSC (ex. 50 × 30 mm).
+// L'étiquette est posée au centre sans être déformée (réduite seulement si elle est plus grande que le rouleau).
+export function imageTsc(canvas, W, H, rouleau = { l: 50, h: 30 }, dpi = 300) {
+  const RL = Number(rouleau?.l) || W;
+  const RH = Number(rouleau?.h) || H;
+  const px = (mm) => Math.round((mm / 25.4) * dpi);
   const c = document.createElement('canvas');
-  c.width = Math.round((W / 25.4) * dpi);
-  c.height = Math.round((H / 25.4) * dpi);
+  c.width = px(RL);
+  c.height = px(RH);
   const ctx = c.getContext('2d');
   ctx.fillStyle = '#fff';
   ctx.fillRect(0, 0, c.width, c.height);
   ctx.imageSmoothingEnabled = true;
-  ctx.drawImage(canvas, 0, 0, c.width, c.height);
+  const k = Math.min(1, RL / W, RH / H); // réduction (jamais d'agrandissement)
+  const w = px(W * k);
+  const h = px(H * k);
+  ctx.drawImage(canvas, Math.round((c.width - w) / 2), Math.round((c.height - h) / 2), w, h);
   return new Promise((ok) => c.toBlob(ok, 'image/jpeg', 0.95));
+}
+
+// Taille du rouleau TSC, gardée sur ce téléphone
+export function lireRouleauTsc() {
+  try {
+    const r = JSON.parse(localStorage.getItem('rouleau_tsc') || 'null');
+    if (r && Number(r.l) > 0 && Number(r.h) > 0) return { l: Number(r.l), h: Number(r.h) };
+  } catch {
+    /* rien */
+  }
+  return { l: 50, h: 30 };
+}
+export function garderRouleauTsc(r) {
+  try {
+    localStorage.setItem('rouleau_tsc', JSON.stringify(r));
+  } catch {
+    /* rien */
+  }
 }
 
 // PDF à la taille exacte de l'étiquette, une page par exemplaire
