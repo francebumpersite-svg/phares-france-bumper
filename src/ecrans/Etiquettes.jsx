@@ -4,7 +4,7 @@
 // puis éditeur au millimètre (déplacer au doigt, flèches, tailles).
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { srcPhoto, useDonnees } from '../lib/donnees.jsx';
-import { appelFonction } from '../lib/supabase.js';
+import { appelFonction, supabase, urlPhoto } from '../lib/supabase.js';
 import { COTES, libelleCote, uid } from '../lib/outils.js';
 import { Champ, Icone, Interrupteur, Segments, Vide } from '../composants/ui.jsx';
 import DessinEtiquette, { svgImpression } from '../composants/DessinEtiquette.jsx';
@@ -232,6 +232,8 @@ function Fiche({ et, peutModifier, peutSupprimer, onRetour, onModifier, onDupliq
   const [grande, setGrande] = useState(false);
   const [forcer, setForcer] = useState(false);
   const [rouleau, setRouleau] = useState(() => lireRouleauTsc()); // taille du rouleau dans la TSC (mm)
+  const [lienTsc, setLienTsc] = useState(''); // lien de l'image à ouvrir dans TSC Mobile Utility → Web Print
+  const [copie, setCopie] = useState(false);
   const horsEurope = et.marche && et.marche !== 'europe';
   const alertes = useMemo(() => avertissements(et), [et]);
   const W = Number(et.largeur_mm);
@@ -247,6 +249,7 @@ function Fiche({ et, peutModifier, peutSupprimer, onRetour, onModifier, onDupliq
         const images = await imagesPourImpression(et);
         const svg = await svgImpression(et, images);
         const canvas = await svgEnCanvas(svg, W, H);
+        setLienTsc('');
         const [pdf, png, jpg] = await Promise.all([pdfEtiquette(canvas, W, H, copies), canvasEnBlob(canvas), imageTsc(canvas, W, H, rouleau)]);
         if (!fini) {
           setPret({ pdf, png, jpg });
@@ -313,11 +316,11 @@ function Fiche({ et, peutModifier, peutSupprimer, onRetour, onModifier, onDupliq
         )}
         <button
           type="button"
-          className="btn btn-rouge btn-plein"
+          className="btn btn-plein"
           disabled={!pret || (horsEurope && !forcer)}
           onClick={() => partagerFichier(pret.jpg, `${base}.jpg`, 'image/jpeg')}
         >
-          🏷️ Imprimer sur la TSC
+          📤 Partager l’image de l’étiquette
         </button>
         <button
           type="button"
@@ -360,8 +363,51 @@ function Fiche({ et, peutModifier, peutSupprimer, onRetour, onModifier, onDupliq
             L’étiquette fait {W} × {H} mm : elle sera réduite à {Math.round(Math.min(Number(rouleau.l) / W, Number(rouleau.h) / H) * 100)} % pour tenir sur le rouleau de {rouleau.l} × {rouleau.h} mm. Pour la taille réelle, il faut un rouleau d’au moins {W} × {H} mm.
           </div>
         )}
+        <div className="bloc" style={{ marginTop: 10, padding: 10 }}>
+          <div className="lab" style={{ marginTop: 0 }}>Imprimante TSC (Bluetooth)</div>
+          {!lienTsc ? (
+            <button
+              type="button"
+              className="btn btn-rouge btn-plein"
+              disabled={!pret || (horsEurope && !forcer)}
+              onClick={async () => {
+                setEtat('Préparation du lien…');
+                const chemin = `impression-tsc/${new Date().toISOString().slice(0, 7)}/${uid()}.jpg`;
+                const { error } = await supabase.storage.from('photos').upload(chemin, pret.jpg, { contentType: 'image/jpeg' });
+                setEtat('');
+                if (error) return window.alert(`Lien impossible : ${error.message}`);
+                setCopie(false);
+                setLienTsc(urlPhoto(chemin));
+              }}
+            >
+              🔗 1. Préparer le lien pour la TSC
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="btn btn-rouge btn-plein"
+              onClick={async () => {
+                try {
+                  await navigator.clipboard.writeText(lienTsc);
+                  setCopie(true);
+                } catch {
+                  window.prompt('Copie ce lien :', lienTsc);
+                }
+              }}
+            >
+              {copie ? '✅ Lien copié' : '📋 2. Copier le lien'}
+            </button>
+          )}
+          <div className="aide" style={{ marginBottom: 0 }}>
+            3. Ouvre <strong>TSC Mobile Utility</strong> (imprimante connectée) → <strong>Print</strong> → <strong>Web Print</strong>.
+            <br />
+            4. Colle le lien dans la barre d’adresse et valide : l’étiquette s’affiche.
+            <br />
+            5. Appuie sur ✓ en bas à gauche, puis sur l’imprimante. Coche « Auto Resize », 300dpi.
+          </div>
+        </div>
         <div className="aide">
-          <strong>Imprimante TSC</strong> : appuie sur « Imprimer sur la TSC », puis choisis <strong>TSC Web Print</strong>. Coche « Auto Resize » et mets 300dpi.
+          <strong>Ne pas utiliser « TSC Web Print » du menu Partager</strong> : il imprime une capture d’écran noire.
           <br />
           <strong>Autre imprimante</strong> : « Imprimer » puis choisis l’imprimante (AirPrint) ou son appli.
         </div>
