@@ -259,6 +259,31 @@ export default function Base({ mode }) {
             {phares.reduce((n, x) => n + qte(x), 0)} phare
             {phares.reduce((n, x) => n + qte(x), 0) > 1 ? 's' : ''} à commander ({phares.length} référence{phares.length > 1 ? 's' : ''})
           </h2>
+          {phares.length > 0 && (
+            <div className="bloc" style={{ marginBottom: 10 }}>
+              <div className="lab">Quantité par marque et par modèle</div>
+              {qteParMarque(phares).map((m) => (
+                <details key={m.nom} style={{ borderTop: '1px solid var(--bord, #eee)', padding: '6px 0' }}>
+                  <summary style={{ cursor: 'pointer', display: 'flex', justifyContent: 'space-between', gap: 8, fontSize: 15 }}>
+                    <strong>{m.nom}</strong>
+                    <span>
+                      <strong>Qté {m.total}</strong>
+                      <span style={{ color: 'var(--texte-2)', fontSize: 12 }}> · {m.liste.length} modèle{m.liste.length > 1 ? 's' : ''} ▾</span>
+                    </span>
+                  </summary>
+                  <div style={{ padding: '4px 0 0 10px' }}>
+                    {m.liste.map((x) => (
+                      <div key={x.nom} style={{ display: 'flex', justifyContent: 'space-between', gap: 8, fontSize: 14, padding: '2px 0' }}>
+                        <span>{x.nom}</span>
+                        <strong>{x.total}</strong>
+                      </div>
+                    ))}
+                  </div>
+                </details>
+              ))}
+              <div className="aide" style={{ margin: '6px 0 0' }}>Appuie sur une marque pour voir la quantité de chaque modèle.</div>
+            </div>
+          )}
           </>
         ) : (
           <h2 className="groupe">
@@ -990,8 +1015,30 @@ export function lignesTotal(t) {
   return [`Total : ${yuanPdf(t.yuan)} · ${eurPdf(t.eur)} (${t.nb} phare${t.nb > 1 ? 's' : ''})`, hors.length ? `Hors total : ${hors.join(', ')}.` : 'Tous les phares ont un prix.'];
 }
 
+// Quantité de phares par marque (ordre alphabétique), pour l'appli, le message et les PDF
+export function qteParMarque(phares) {
+  const m = new Map();
+  for (const p of phares) {
+    const nom = (String(p.marque || '').trim() || 'Sans marque').toUpperCase();
+    const x = m.get(nom) || { nom, total: 0, modeles: 0, parModele: new Map() };
+    x.total += qte(p);
+    x.modeles += 1;
+    // Quantité par modèle (toutes réf. et tous côtés du même modèle ensemble)
+    const mod = String(p.modele || '').trim() || '—';
+    const cle = mod.toLowerCase();
+    const y = x.parModele.get(cle) || { nom: mod, total: 0 };
+    y.total += qte(p);
+    x.parModele.set(cle, y);
+    m.set(nom, x);
+  }
+  return [...m.values()]
+    .map((x) => ({ ...x, liste: [...x.parModele.values()].sort((a, b) => a.nom.localeCompare(b.nom, 'fr', { numeric: true })) }))
+    .sort((a, b) => a.nom.localeCompare(b.nom, 'fr'));
+}
+const ligneParMarque = (phares) => `Par marque : ${qteParMarque(phares).map((x) => `${x.nom} ${x.total}`).join(' · ')}`;
+
 export function texteListe(phares, avecRef = true, total = null, ref = '') {
-  const lignes = [`France Bumper — commande phares${ref ? ` — Réf. ${ref}` : ''} — ${new Date().toLocaleDateString('fr-FR')}`, ''];
+  const lignes = [`France Bumper — commande phares${ref ? ` — Réf. ${ref}` : ''} — ${new Date().toLocaleDateString('fr-FR')}`, ligneParMarque(phares), ''];
   if (total) lignes.push(...lignesTotal(total), '');
   phares.forEach((p, i) => {
     const titre = [p.marque, p.modele].filter(Boolean).join(' ');
@@ -1099,19 +1146,26 @@ async function listePdf(phares, setEtat, avecRef = true, prix = null, totalSeul 
     doc.setTextColor(17, 17, 17);
     doc.setFontSize(11);
     doc.text(`${total} phare${total > 1 ? 's' : ''} à commander (${phares.length} modèle${phares.length > 1 ? 's' : ''})`, marge, 27);
-    let y = 32;
+    doc.setFontSize(9);
+    doc.setTextColor(70, 70, 70);
+    const lpm = doc.splitTextToSize(ligneParMarque(phares), L - 2 * marge);
+    doc.text(lpm, marge, 32);
+    const dec = lpm.length * 4.5;
+    doc.setFontSize(11);
+    doc.setTextColor(17, 17, 17);
+    let y = 32 + dec;
     // Total en ¥ et en € : avec les prix, ou quand l'interrupteur « Prix total » est activé
     const tot = prix ? totalPrix(phares, prix) : totalSeul;
     const [ligneTotal, ligneHors] = lignesTotal(tot);
     if (tot) {
       doc.setFont('helvetica', 'bold');
       doc.setTextColor(201, 42, 42);
-      doc.text(ligneTotal, marge, 33);
+      doc.text(ligneTotal, marge, 33 + dec);
       doc.setFont('helvetica', 'normal');
       doc.setFontSize(9);
       doc.setTextColor(90, 90, 90);
-      doc.text(ligneHors, marge, 38);
-      y = 43;
+      doc.text(ligneHors, marge, 38 + dec);
+      y = 43 + dec;
     }
     const cote = 42; // taille d'une photo
     const parLigne = 4; // photos par ligne
@@ -1238,7 +1292,6 @@ async function listePdfImpression(phares, setEtat, avecRef = true, prix = null, 
   try {
     setEtat('Création du PDF à imprimer…');
     const { jsPDF } = await import('jspdf');
-    const doc = new jsPDF({ unit: 'mm', format: 'a4', compress: true });
     const L = 210;
     const H = 297;
     const m = 10;
@@ -1250,13 +1303,20 @@ async function listePdfImpression(phares, setEtat, avecRef = true, prix = null, 
     const utile = H - 8 - hautTableau - 6;
     // Choix de la hauteur de ligne pour tenir en 10 pages
     const PAGES = 10;
+    // Place gardée pour le récapitulatif par marque et par modèle (sur 2 colonnes, à la fin)
+    const nbRecap = qteParMarque(phares).reduce((n, x) => n + 1 + x.liste.length, 0);
+    const hRecap = Math.ceil(nbRecap / 2) * 4.2 + 16;
+    const place = (h) => Math.floor(utile / h) * PAGES - Math.ceil(hRecap / h) - 3;
     let hLigne = 17; // avec photo
     let photo = true;
-    if (phares.length > Math.floor(utile / hLigne) * PAGES - 2) {
+    if (phares.length > place(hLigne)) {
       photo = false;
       hLigne = 8.5;
-      if (phares.length > Math.floor(utile / hLigne) * PAGES - 4) hLigne = Math.max(5, (utile * PAGES) / (phares.length + 6));
+      if (phares.length > place(hLigne)) hLigne = Math.max(4.5, (utile * PAGES - hRecap - 20) / (phares.length + 8));
     }
+    // Dessin du PDF ; si ça dépasse quand même 10 pages, on recommence avec des lignes plus fines (sans photo)
+    const dessiner = async (hLigne, photo) => {
+    const doc = new jsPDF({ unit: 'mm', format: 'a4', compress: true });
     const fs = hLigne >= 8 ? 8.5 : 7;
     // Colonnes
     const cN = 9;
@@ -1303,7 +1363,12 @@ async function listePdfImpression(phares, setEtat, avecRef = true, prix = null, 
       doc.setTextColor(201, 42, 42);
       doc.text(ligneTotal, L - m, 20, { align: 'right' });
     }
-    let y = titres(23);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(8.5);
+    doc.setTextColor(70, 70, 70);
+    const lpm = doc.splitTextToSize(ligneParMarque(phares), L - 2 * m);
+    doc.text(lpm, m, 25);
+    let y = titres(24 + lpm.length * 4);
     for (const [i, p] of phares.entries()) {
       setEtat(`Création du PDF à imprimer… ${i + 1} / ${phares.length}`);
       if (y + hLigne > H - 8) {
@@ -1363,6 +1428,61 @@ async function listePdfImpression(phares, setEtat, avecRef = true, prix = null, 
       doc.setDrawColor(225, 225, 225);
       doc.line(m, y + hLigne, L - m, y + hLigne);
       y += hLigne;
+    }
+    // Récapitulatif : quantité par marque et par modèle
+    const recap = qteParMarque(phares);
+    const nbL = recap.reduce((n, x) => n + 1 + x.liste.length, 0);
+    const hl = 4.2;
+    if (y + 14 + Math.min(nbL, 10) * hl > H - 8) {
+      doc.addPage();
+      page += 1;
+      entete();
+      y = 17;
+    }
+    y += 6;
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(10);
+    doc.setTextColor(17, 17, 17);
+    doc.text('Quantité par marque et par modèle', m, y);
+    y += 5;
+    const colL = (L - 2 * m - 6) / 2;
+    let col = 0;
+    let yCol = y;
+    for (const x of recap) {
+      for (const [k, t] of [[x.nom, x.total], ...x.liste.map((z) => [z.nom, z.total])].entries()) {
+        if (y + hl > H - 8) {
+          if (col === 0) {
+            col = 1;
+            y = yCol;
+          } else {
+            doc.addPage();
+            page += 1;
+            entete();
+            col = 0;
+            y = 20;
+            yCol = 20;
+          }
+        }
+        const xx = m + col * (colL + 6);
+        doc.setFont('helvetica', k === 0 ? 'bold' : 'normal');
+        doc.setFontSize(k === 0 ? 9 : 8);
+        doc.setTextColor(17, 17, 17);
+        if (k === 0) {
+          doc.setFillColor(235, 235, 235);
+          doc.rect(xx, y - 3.2, colL, hl, 'F');
+        }
+        doc.text(doc.splitTextToSize(k === 0 ? String(t[0]) : `   ${t[0]}`, colL - 12)[0], xx + 1, y);
+        doc.text(String(t[1]), xx + colL - 1, y, { align: 'right' });
+        y += hl;
+      }
+    }
+    return doc;
+    };
+    let doc = await dessiner(hLigne, photo);
+    for (let essai = 0; essai < 5 && doc.getNumberOfPages() > PAGES; essai++) {
+      photo = false;
+      hLigne = Math.max(4.2, Math.min(hLigne, 8.5) * 0.85);
+      doc = await dessiner(hLigne, photo);
     }
     const nom = `France-Bumper-commande-phares-a-imprimer-${ref ? `${ref}-` : ''}${prix ? 'avec-prix-' : ''}${date.replace(/\//g, '-')}.pdf`;
     const fichier = new File([doc.output('blob')], nom, { type: 'application/pdf' });
