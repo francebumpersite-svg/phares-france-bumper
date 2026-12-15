@@ -158,6 +158,26 @@ export function zoneCodeBarre(cb, elements) {
   return { y: haut, h: bas - haut };
 }
 
+// Texte : largeur maximale avant le code carré, code-barres ou logo placé juste à sa droite
+// (ex. grand numéro Valeo qui mord sur le code carré). null = rien à corriger.
+export function largeurMaxTexte(el, elements) {
+  const w = largeurTexte(el);
+  const tt = Number(el.t) || 3;
+  const dessus = el.y + tt * 0.08;
+  const dessous = el.y + tt * 0.8;
+  let lim = Infinity;
+  for (const o of elements || []) {
+    if (o === el || !['datamatrix', 'codebarre', 'image', 'emark'].includes(o.type)) continue;
+    const b = o.type === 'codebarre' ? { x: o.x, ...zoneCodeBarre(o, elements), l: o.l } : boiteElement(o);
+    if (b.y >= dessous || b.y + b.h <= dessus) continue; // pas sur la même ligne
+    if (b.x <= el.x + 0.5) continue; // l'obstacle n'est pas à droite du début du texte
+    if (el.x + w <= b.x - 0.4) continue; // le texte s'arrête avant
+    lim = Math.min(lim, b.x - 0.4 - el.x);
+  }
+  // On serre le texte (jusqu'à 60 % de sa largeur) ; au-delà on n'y touche pas
+  return lim < w && lim >= w * 0.6 ? lim : null;
+}
+
 // Hauteur réelle d'un élément (pour la sélection et les limites)
 export function boiteElement(el) {
   if (el.type === 'texte') return { x: el.x, y: el.y, l: largeurTexte(el), h: el.t };
@@ -484,7 +504,7 @@ export async function svgEnCanvas(svg, W, H, dpi = 600) {
 // Image légère pour l'imprimante TSC (appli TSC Mobile Utility / TSC Web Print) :
 // JPEG sur fond blanc, à 300 dpi, AU FORMAT DU ROULEAU chargé dans la TSC (ex. 50 × 30 mm).
 // L'étiquette est posée au centre sans être déformée (réduite seulement si elle est plus grande que le rouleau).
-export function imageTsc(canvas, W, H, rouleau = { l: 50, h: 30 }, dpi = 600) {
+export function imageTsc(canvas, W, H, rouleau = { l: 50, h: 30 }, dpi = 600, remplir = false) {
   const RL = Number(rouleau?.l) || W;
   const RH = Number(rouleau?.h) || H;
   const px = (mm) => Math.round((mm / 25.4) * dpi);
@@ -495,7 +515,8 @@ export function imageTsc(canvas, W, H, rouleau = { l: 50, h: 30 }, dpi = 600) {
   ctx.fillStyle = '#fff';
   ctx.fillRect(0, 0, c.width, c.height);
   ctx.imageSmoothingEnabled = true;
-  const k = Math.min(1, RL / W, RH / H); // réduction (jamais d'agrandissement)
+  // Réduction si l'étiquette est plus grande que le rouleau ; agrandissement seulement avec « remplir »
+  const k = remplir ? echelleRemplir(W, H, { l: RL, h: RH }) : Math.min(1, RL / W, RH / H);
   const w = px(W * k);
   const h = px(H * k);
   ctx.drawImage(canvas, Math.round((c.width - w) / 2), Math.round((c.height - h) / 2), w, h);
@@ -521,15 +542,49 @@ export function garderRouleauTsc(r) {
 }
 
 // PDF à la taille exacte de l'étiquette, une page par exemplaire
-export async function pdfEtiquette(canvas, W, H, copies = 1) {
+// Marge laissée autour quand on agrandit l'étiquette pour remplir le rouleau (coins arrondis des étiquettes)
+export const MARGE_REMPLIR = 2;
+// Facteur pour que l'étiquette remplisse le rouleau (mêmes proportions, centrée)
+export function echelleRemplir(W, H, rouleau) {
+  const RL = Number(rouleau?.l);
+  const RH = Number(rouleau?.h);
+  if (!(RL > 0 && RH > 0 && W > 0 && H > 0)) return 1;
+  const m = MARGE_REMPLIR * 2;
+  return Math.max(0.1, Math.min((RL - m) / W, (RH - m) / H));
+}
+
+// page : { l, h } du rouleau pour agrandir l'étiquette au centre de la page ; sinon page = taille réelle
+export async function pdfEtiquette(canvas, W, H, copies = 1, page = null) {
   const { jsPDF } = await import('jspdf');
-  const doc = new jsPDF({ orientation: W >= H ? 'landscape' : 'portrait', unit: 'mm', format: [W, H], compress: true });
+  const PW = page ? Number(page.l) : W;
+  const PH = page ? Number(page.h) : H;
+  const k = page ? echelleRemplir(W, H, page) : 1;
+  const w = W * k;
+  const h = H * k;
+  const sens = PW >= PH ? 'landscape' : 'portrait';
+  const doc = new jsPDF({ orientation: sens, unit: 'mm', format: [PW, PH], compress: true });
   const png = canvas.toDataURL('image/png');
   for (let i = 0; i < copies; i++) {
-    if (i) doc.addPage([W, H], W >= H ? 'landscape' : 'portrait');
-    doc.addImage(png, 'PNG', 0, 0, W, H, 'etiquette', 'FAST');
+    if (i) doc.addPage([PW, PH], sens);
+    doc.addImage(png, 'PNG', (PW - w) / 2, (PH - h) / 2, w, h, 'etiquette', 'FAST');
   }
   return doc.output('blob');
+}
+
+// Choix « agrandir pour remplir le rouleau », gardé sur le téléphone
+export function lireRemplir() {
+  try {
+    return localStorage.getItem('remplir_rouleau') === '1';
+  } catch {
+    return false;
+  }
+}
+export function garderRemplir(v) {
+  try {
+    localStorage.setItem('remplir_rouleau', v ? '1' : '0');
+  } catch {
+    /* rien */
+  }
 }
 
 export const nomFichier = (et) =>

@@ -36,6 +36,9 @@ import {
   imageTsc,
   lireRouleauTsc,
   garderRouleauTsc,
+  lireRemplir,
+  garderRemplir,
+  echelleRemplir,
   redresser,
   orienterEtiquette,
   quartDeTour,
@@ -232,6 +235,7 @@ function Fiche({ et, peutModifier, peutSupprimer, onRetour, onModifier, onDupliq
   const [grande, setGrande] = useState(false);
   const [forcer, setForcer] = useState(false);
   const [rouleau, setRouleau] = useState(() => lireRouleauTsc()); // taille du rouleau dans la TSC (mm)
+  const [remplir, setRemplir] = useState(() => lireRemplir()); // agrandir l'étiquette pour remplir le rouleau
   const [lienTsc, setLienTsc] = useState(''); // lien de l'image à ouvrir dans TSC Mobile Utility → Web Print
   const [copie, setCopie] = useState(false);
   const horsEurope = et.marche && et.marche !== 'europe';
@@ -248,9 +252,15 @@ function Fiche({ et, peutModifier, peutSupprimer, onRetour, onModifier, onDupliq
       try {
         const images = await imagesPourImpression(et);
         const svg = await svgImpression(et, images);
-        const canvas = await svgEnCanvas(svg, W, H);
+        // Agrandie : dessin en plus haute définition pour rester net une fois agrandi
+        const k = remplir ? echelleRemplir(W, H, rouleau) : 1;
+        const canvas = await svgEnCanvas(svg, W, H, Math.round(600 * Math.min(2, Math.max(1, k))));
         setLienTsc('');
-        const [pdf, png, jpg] = await Promise.all([pdfEtiquette(canvas, W, H, copies), canvasEnBlob(canvas), imageTsc(canvas, W, H, rouleau)]);
+        const [pdf, png, jpg] = await Promise.all([
+          pdfEtiquette(canvas, W, H, copies, remplir ? rouleau : null),
+          canvasEnBlob(canvas),
+          imageTsc(canvas, W, H, rouleau, 600, remplir)
+        ]);
         if (!fini) {
           setPret({ pdf, png, jpg });
           setEtat('');
@@ -262,7 +272,7 @@ function Fiche({ et, peutModifier, peutSupprimer, onRetour, onModifier, onDupliq
     return () => {
       fini = true;
     };
-  }, [et, copies, W, H, rouleau]);
+  }, [et, copies, W, H, rouleau, remplir]);
 
   const base = nomFichier(et) || 'Etiquette';
   return (
@@ -358,7 +368,23 @@ function Fiche({ et, peutModifier, peutSupprimer, onRetour, onModifier, onDupliq
           />
           <span>mm</span>
         </div>
-        {W > 0 && H > 0 && (Number(rouleau.l) < W || Number(rouleau.h) < H) && (
+        <div className="etq-ligne">
+          <span>Agrandir pour remplir l’étiquette du rouleau</span>
+          <Interrupteur
+            actif={remplir}
+            onChange={(v) => {
+              setRemplir(v);
+              garderRemplir(v);
+            }}
+            label="Agrandir pour remplir l’étiquette du rouleau"
+          />
+        </div>
+        {remplir && W > 0 && H > 0 && Number(rouleau.l) > 0 && Number(rouleau.h) > 0 && (
+          <div className="aide">
+            L’étiquette ({W} × {H} mm) sera imprimée à {Math.round(echelleRemplir(W, H, rouleau) * 100)} % au centre du rouleau de {rouleau.l} × {rouleau.h} mm (textes, codes et logos dans les mêmes proportions). Le PDF fait alors {rouleau.l} × {rouleau.h} mm.
+          </div>
+        )}
+        {!remplir && W > 0 && H > 0 && (Number(rouleau.l) < W || Number(rouleau.h) < H) && (
           <div className="aide" style={{ color: '#c92a2a' }}>
             L’étiquette fait {W} × {H} mm : elle sera réduite à {Math.round(Math.min(Number(rouleau.l) / W, Number(rouleau.h) / H) * 100)} % pour tenir sur le rouleau de {rouleau.l} × {rouleau.h} mm. Pour la taille réelle, il faut un rouleau d’au moins {W} × {H} mm.
           </div>
