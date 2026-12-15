@@ -453,7 +453,7 @@ export async function svgEnCanvas(svg, W, H, dpi = 600) {
 // Image légère pour l'imprimante TSC (appli TSC Mobile Utility / TSC Web Print) :
 // JPEG sur fond blanc, à 300 dpi, AU FORMAT DU ROULEAU chargé dans la TSC (ex. 50 × 30 mm).
 // L'étiquette est posée au centre sans être déformée (réduite seulement si elle est plus grande que le rouleau).
-export function imageTsc(canvas, W, H, rouleau = { l: 50, h: 30 }, dpi = 300) {
+export function imageTsc(canvas, W, H, rouleau = { l: 50, h: 30 }, dpi = 600) {
   const RL = Number(rouleau?.l) || W;
   const RH = Number(rouleau?.h) || H;
   const px = (mm) => Math.round((mm / 25.4) * dpi);
