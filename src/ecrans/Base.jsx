@@ -236,6 +236,25 @@ export default function Base({ mode }) {
               </button>
             </div>
           )}
+          {phares.length > 0 && (
+            <button
+              type="button"
+              className="btn btn-plein"
+              style={{ marginBottom: 10 }}
+              onClick={async () => {
+                const envoi = aEnvoyer;
+                const tot = voitPrix && prixTotal ? totalPrix(envoi, d.prive) : null;
+                setPartage('Enregistrement…');
+                const l = await enregistrerListe(envoi, 'pdf', avecRef);
+                const pret = await listePdfImpression(envoi, setPartage, avecRef, voitPrix && avecPrix ? d.prive : null, tot, refListe(l?.numero));
+                if (pret) setPret({ ...pret, envoi, type: 'pdf', ref: avecRef, idListe: l?.id, refListe: refListe(l?.numero) });
+                else annulerListe(l?.id);
+              }}
+              disabled={!!partage}
+            >
+              🖨️ {selection.size ? `PDF à imprimer de la sélection (${aEnvoyer.length})` : 'PDF à imprimer (10 pages max)'}
+            </button>
+          )}
           <h2 className="groupe">
             {phares.reduce((n, x) => n + qte(x), 0)} phare
             {phares.reduce((n, x) => n + qte(x), 0) > 1 ? 's' : ''} à commander ({phares.length} référence{phares.length > 1 ? 's' : ''})
@@ -1031,9 +1050,8 @@ async function chargerImage(url) {
   });
 }
 
-async function imageEnDataUrl(chemin) {
+async function imageEnDataUrl(chemin, max = 700) {
   const bitmap = await chargerImage(srcPhoto(chemin));
-  const max = 700;
   const largeurImg = bitmap.width || bitmap.naturalWidth;
   const hauteurImg = bitmap.height || bitmap.naturalHeight;
   const k = Math.min(1, max / Math.max(largeurImg, hauteurImg));
@@ -1210,6 +1228,149 @@ async function listePdf(phares, setEtat, avecRef = true, prix = null, totalSeul 
   } catch (e) {
     setEtat('');
     window.alert(`Le PDF n'a pas pu être créé : ${e.message || e}`);
+    return null;
+  }
+}
+
+// PDF « à imprimer » : un tableau, une ligne par modèle, 10 pages au maximum.
+// Avec une petite photo quand la liste tient en 10 pages comme ça, sinon sans photo (lignes plus fines).
+async function listePdfImpression(phares, setEtat, avecRef = true, prix = null, totalSeul = null, ref = '') {
+  try {
+    setEtat('Création du PDF à imprimer…');
+    const { jsPDF } = await import('jspdf');
+    const doc = new jsPDF({ unit: 'mm', format: 'a4', compress: true });
+    const L = 210;
+    const H = 297;
+    const m = 10;
+    const date = new Date().toLocaleDateString('fr-FR');
+    const total = phares.reduce((n, p) => n + qte(p), 0);
+    const tot = prix ? totalPrix(phares, prix) : totalSeul;
+    const [ligneTotal] = lignesTotal(tot);
+    const hautTableau = 22; // début du tableau sous l'en-tête (pages 2 et +)
+    const utile = H - 8 - hautTableau - 6;
+    // Choix de la hauteur de ligne pour tenir en 10 pages
+    const PAGES = 10;
+    let hLigne = 17; // avec photo
+    let photo = true;
+    if (phares.length > Math.floor(utile / hLigne) * PAGES - 2) {
+      photo = false;
+      hLigne = 8.5;
+      if (phares.length > Math.floor(utile / hLigne) * PAGES - 4) hLigne = Math.max(5, (utile * PAGES) / (phares.length + 6));
+    }
+    const fs = hLigne >= 8 ? 8.5 : 7;
+    // Colonnes
+    const cN = 9;
+    const cPhoto = photo ? 17 : 0;
+    const cRef = avecRef ? 38 : 0;
+    const cQte = 13;
+    const cPrix = prix ? 34 : 0;
+    const cModele = L - 2 * m - cN - cPhoto - cRef - cQte - cPrix;
+    const xs = { n: m, photo: m + cN, modele: m + cN + cPhoto, ref: m + cN + cPhoto + cModele, qte: m + cN + cPhoto + cModele + cRef, prix: m + cN + cPhoto + cModele + cRef + cQte };
+    let page = 1;
+    const entete = () => {
+      doc.setFillColor(17, 17, 17);
+      doc.rect(0, 0, L, 14, 'F');
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(13);
+      doc.setTextColor(224, 58, 58);
+      doc.text('FRANCE', m, 9.5);
+      doc.setTextColor(255, 255, 255);
+      doc.text('BUMPER', m + doc.getTextWidth('FRANCE ') + 1, 9.5);
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(9);
+      doc.text(`Commande phares${prix ? ' avec prix' : ''}${ref ? ` — Réf. ${ref}` : ''} — ${date} — page ${page}`, L - m, 9.5, { align: 'right' });
+    };
+    const titres = (y) => {
+      doc.setFillColor(235, 235, 235);
+      doc.rect(m, y, L - 2 * m, 6, 'F');
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(8);
+      doc.setTextColor(17, 17, 17);
+      doc.text('N°', xs.n + 1, y + 4.2);
+      if (photo) doc.text('Photo', xs.photo + 1, y + 4.2);
+      doc.text('Modèle · années · côté · technologie', xs.modele + 1, y + 4.2);
+      if (avecRef) doc.text('Réf.', xs.ref + 1, y + 4.2);
+      doc.text('Qté', xs.qte + cQte - 1, y + 4.2, { align: 'right' });
+      if (prix) doc.text('Prix', xs.prix + cPrix - 1, y + 4.2, { align: 'right' });
+      return y + 6;
+    };
+    entete();
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(10);
+    doc.setTextColor(17, 17, 17);
+    doc.text(`${total} phare${total > 1 ? 's' : ''} à commander (${phares.length} modèle${phares.length > 1 ? 's' : ''})`, m, 20);
+    if (tot && ligneTotal) {
+      doc.setTextColor(201, 42, 42);
+      doc.text(ligneTotal, L - m, 20, { align: 'right' });
+    }
+    let y = titres(23);
+    for (const [i, p] of phares.entries()) {
+      setEtat(`Création du PDF à imprimer… ${i + 1} / ${phares.length}`);
+      if (y + hLigne > H - 8) {
+        doc.addPage();
+        page += 1;
+        entete();
+        y = titres(17);
+      }
+      if (i % 2) {
+        doc.setFillColor(248, 248, 248);
+        doc.rect(m, y, L - 2 * m, hLigne, 'F');
+      }
+      const mil = y + hLigne / 2 + 1.2;
+      doc.setTextColor(17, 17, 17);
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(fs);
+      doc.text(String(i + 1), xs.n + 1, mil);
+      const nom = [p.marque, p.modele].filter(Boolean).join(' ');
+      const det = [p.annees, libelleCote(p.cote), p.type_eclairage].filter(Boolean).join(' · ');
+      if (photo) {
+        const chemin = [...(p.photos || []), ...(p.photos_fiche || [])][0];
+        if (chemin) {
+          try {
+            const im = await imageEnDataUrl(chemin, 220);
+            const c = hLigne - 2;
+            const k = Math.min(c / im.w, c / im.h);
+            doc.addImage(im.data, 'JPEG', xs.photo + 1 + (c - im.w * k) / 2, y + 1 + (c - im.h * k) / 2, im.w * k, im.h * k);
+          } catch {
+            /* photo illisible : la ligne reste sans photo */
+          }
+        }
+        doc.text(doc.splitTextToSize(nom, cModele - 2)[0], xs.modele + 1, y + hLigne / 2 - 1);
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(fs - 0.5);
+        doc.setTextColor(70, 70, 70);
+        doc.text(doc.splitTextToSize(det, cModele - 2)[0] || '', xs.modele + 1, y + hLigne / 2 + 3.5);
+      } else {
+        doc.text(doc.splitTextToSize(`${nom}${det ? ` — ${det}` : ''}`, cModele - 2)[0], xs.modele + 1, mil);
+      }
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(fs);
+      doc.setTextColor(17, 17, 17);
+      if (avecRef) doc.text(doc.splitTextToSize(p.ref_oe || '—', cRef - 2)[0], xs.ref + 1, mil);
+      doc.setFont('helvetica', 'bold');
+      doc.setTextColor(201, 42, 42);
+      doc.text(String(qte(p)), xs.qte + cQte - 1, mil, { align: 'right' });
+      if (prix) {
+        const pv = prix[p.id];
+        const t =
+          pv?.prix_achat != null || pv?.prix_achat_rmb != null
+            ? [pv.prix_achat_rmb != null ? yuanPdf(pv.prix_achat_rmb) : null, pv.prix_achat != null ? eurPdf(pv.prix_achat) : null].filter(Boolean).join(' · ')
+            : pv?.prix_achat_variantes || '—';
+        doc.setFont('helvetica', 'normal');
+        doc.setTextColor(17, 17, 17);
+        doc.text(doc.splitTextToSize(t, cPrix - 2)[0], xs.prix + cPrix - 1, mil, { align: 'right' });
+      }
+      doc.setDrawColor(225, 225, 225);
+      doc.line(m, y + hLigne, L - m, y + hLigne);
+      y += hLigne;
+    }
+    const nom = `France-Bumper-commande-phares-a-imprimer-${ref ? `${ref}-` : ''}${prix ? 'avec-prix-' : ''}${date.replace(/\//g, '-')}.pdf`;
+    const fichier = new File([doc.output('blob')], nom, { type: 'application/pdf' });
+    setEtat('');
+    return { fichiers: [fichier], texte: null, titre: nom, pdf: true };
+  } catch (e) {
+    setEtat('');
+    window.alert(`Le PDF à imprimer n'a pas pu être créé : ${e.message || e}`);
     return null;
   }
 }
