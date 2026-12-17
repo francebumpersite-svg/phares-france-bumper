@@ -14,6 +14,7 @@ import Dropshipping, { VueChine } from './ecrans/Dropshipping.jsx';
 import Retours from './ecrans/Retours.jsx';
 import Acomptes from './ecrans/Acomptes.jsx';
 import PareChocs from './ecrans/PareChocs.jsx';
+import Enlevements from './ecrans/Enlevements.jsx';
 import VenteVendeur from './ecrans/VenteVendeur.jsx';
 import Reglages from './ecrans/Reglages.jsx';
 import Homologation from './ecrans/Homologation.jsx';
@@ -95,10 +96,12 @@ function Coque() {
     if (base.length) ajouter({ id: 'homologation', label: 'Homologation phares' });
     // Étiquettes de phares : administrateur, vendeurs, lecture seule (pas le collègue en Chine)
     if (['admin', 'vendeur', 'lecteur'].includes(role)) ajouter({ id: 'etiquettes', label: 'Étiquettes', classe: 'onglet-vert' });
+    // Enlèvement pare-choc (bleu) : enlèvements chez VSI, Chimirec… (quantités par semaine)
+    if (['admin', 'vendeur', 'lecteur'].includes(role)) ajouter({ id: 'enlevements', label: 'Enlèvement pare-choc', classe: 'onglet-bleu' });
     // Commande 2 : seulement les phares des listes envoyées, à contrôler un par un
     if (['admin', 'chine', 'lecteur'].includes(role)) ajouter({ id: 'commande2', label: 'Commande 2' });
     // Ordre voulu en tête : Fournisseurs, Étiquettes, Commande phare, Commande 2, puis le reste
-    const tete = ['fournisseurs', 'etiquettes', 'commande', 'commande2'].map((id) => base.find((o) => o.id === id)).filter(Boolean);
+    const tete = ['fournisseurs', 'etiquettes', 'enlevements', 'commande', 'commande2'].map((id) => base.find((o) => o.id === id)).filter(Boolean);
     base = [...tete, ...base.filter((o) => !tete.includes(o))];
     return base;
   }, [role, reglages, acces, patron]);
@@ -275,6 +278,7 @@ function Coque() {
       {actif === 'meilleures_ventes' && <MeilleuresVentes />}
       {actif === 'retours' && <Retours />}
       {actif === 'acomptes' && patron && <Acomptes />}
+      {actif === 'enlevements' && ['admin', 'vendeur', 'lecteur'].includes(role) && <Enlevements />}
       {actif === 'pare_chocs' && (role === 'admin' || role === 'chine') && <PareChocs />}
       {actif === 'homologation' && <Homologation />}
       {actif === 'etiquettes' && (

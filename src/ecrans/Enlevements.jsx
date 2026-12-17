@@ -1,0 +1,285 @@
+// Onglet « Enlèvement pare-choc » : Mehdi note chaque enlèvement chez un fournisseur (VSI, Chimirec…)
+// avec la date (aujourd'hui par défaut) et les quantités de pare-chocs, phares, capots et ailes.
+// Le patron voit combien a été récupéré chaque semaine, au total et par fournisseur.
+import { useEffect, useMemo, useState } from 'react';
+import { useDonnees } from '../lib/donnees.jsx';
+import { supabase } from '../lib/supabase.js';
+import { Champ, Feuille, Segments, Vide } from '../composants/ui.jsx';
+
+const FOURNISSEURS = ['VSI', 'Chimirec'];
+const PIECES = [
+  ['pare_chocs', 'Pare-chocs'],
+  ['phares', 'Phares'],
+  ['capots', 'Capots'],
+  ['ailes', 'Ailes']
+];
+const BLEU = '#1c64d1';
+
+const aujourdhui = () => {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
+const jjmm = (iso) => {
+  const [a, m, j] = iso.split('-');
+  return `${j}/${m}/${a}`;
+};
+const jourSemaine = (iso) => new Date(`${iso}T12:00:00`).toLocaleDateString('fr-FR', { weekday: 'long' });
+// Lundi de la semaine d'une date (AAAA-MM-JJ)
+function lundi(iso) {
+  const d = new Date(`${iso}T12:00:00`);
+  d.setDate(d.getDate() - ((d.getDay() + 6) % 7));
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+function dimanche(lundiIso) {
+  const d = new Date(`${lundiIso}T12:00:00`);
+  d.setDate(d.getDate() + 6);
+  return `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}`;
+}
+const vide = () => ({ pare_chocs: 0, phares: 0, capots: 0, ailes: 0 });
+const somme = (lignes) => lignes.reduce((t, l) => ({ pare_chocs: t.pare_chocs + l.pare_chocs, phares: t.phares + l.phares, capots: t.capots + l.capots, ailes: t.ailes + l.ailes }), vide());
+const texteQtes = (q) =>
+  PIECES.filter(([k]) => q[k] > 0)
+    .map(([k, l]) => `${q[k]} ${l.toLowerCase()}`)
+    .join(' · ') || 'rien';
+
+export default function Enlevements() {
+  const d = useDonnees();
+  const role = d.profil?.role;
+  const peutAjouter = role === 'admin' || role === 'vendeur';
+  const [lignes, setLignes] = useState(null);
+  const [erreur, setErreur] = useState('');
+  const [fiche, setFiche] = useState(null); // {} = nouvel enlèvement, sinon la ligne à modifier
+  const [filtre, setFiltre] = useState(''); // '' = tous les fournisseurs
+
+  async function charger() {
+    const { data, error } = await supabase.from('enlevements').select('*').order('date', { ascending: false }).order('cree_le', { ascending: false }).limit(1000);
+    if (error) return setErreur(error.message);
+    setErreur('');
+    setLignes(data || []);
+  }
+  useEffect(() => {
+    charger();
+  }, []);
+
+  const fournisseurs = useMemo(() => [...new Set([...FOURNISSEURS, ...(lignes || []).map((l) => l.fournisseur)])], [lignes]);
+  const vues = useMemo(() => (lignes || []).filter((l) => !filtre || l.fournisseur === filtre), [lignes, filtre]);
+
+  // Regroupement par semaine (lundi → dimanche), la plus récente en premier
+  const semaines = useMemo(() => {
+    const m = new Map();
+    for (const l of vues) {
+      const k = lundi(l.date);
+      if (!m.has(k)) m.set(k, []);
+      m.get(k).push(l);
+    }
+    return [...m.entries()].sort((a, b) => b[0].localeCompare(a[0]));
+  }, [vues]);
+
+  const cetteSemaine = lundi(aujourdhui());
+  const totalSemaine = somme(vues.filter((l) => lundi(l.date) === cetteSemaine));
+
+  return (
+    <>
+      <main>
+        {erreur && <div className="bandeau erreur">Chargement impossible : {erreur}</div>}
+
+        <div className="bloc" style={{ marginBottom: 12, borderColor: BLEU }}>
+          <div className="lab" style={{ marginTop: 0, color: BLEU }}>
+            Cette semaine (du {jjmm(cetteSemaine).slice(0, 5)} au {dimanche(cetteSemaine)}){filtre ? ` · ${filtre}` : ''}
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 6, textAlign: 'center' }}>
+            {PIECES.map(([k, l]) => (
+              <div key={k}>
+                <div style={{ fontSize: 26, fontWeight: 900, color: BLEU }}>{totalSemaine[k]}</div>
+                <div style={{ fontSize: 12, color: 'var(--texte-2)' }}>{l}</div>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        {peutAjouter && (
+          <button type="button" className="btn btn-plein" style={{ background: BLEU, borderColor: BLEU, color: '#fff', marginBottom: 12 }} onClick={() => setFiche({})}>
+            + Nouvel enlèvement
+          </button>
+        )}
+
+        {fournisseurs.length > 1 && (
+          <div className="puces" style={{ flexWrap: 'wrap', marginBottom: 10 }}>
+            <button type="button" className={!filtre ? 'puce on' : 'puce'} onClick={() => setFiltre('')}>
+              Tous
+            </button>
+            {fournisseurs.map((f) => (
+              <button key={f} type="button" className={filtre === f ? 'puce on' : 'puce'} onClick={() => setFiltre(f)}>
+                {f}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {lignes && !vues.length && <Vide titre="Aucun enlèvement" texte={peutAjouter ? 'Appuie sur « + Nouvel enlèvement » après chaque passage chez un fournisseur.' : 'Les enlèvements notés apparaîtront ici.'} />}
+
+        {semaines.map(([lun, ls]) => {
+          const t = somme(ls);
+          const parFourn = fournisseurs.map((f) => [f, somme(ls.filter((l) => l.fournisseur === f))]).filter(([, q]) => PIECES.some(([k]) => q[k] > 0));
+          return (
+            <div key={lun} className="bloc" style={{ marginBottom: 12 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, alignItems: 'baseline', flexWrap: 'wrap' }}>
+                <strong style={{ color: BLEU }}>
+                  Semaine du {jjmm(lun).slice(0, 5)} au {dimanche(lun)}
+                </strong>
+                <span style={{ fontSize: 13, color: 'var(--texte-2)' }}>
+                  {ls.length} enlèvement{ls.length > 1 ? 's' : ''}
+                </span>
+              </div>
+              <div style={{ fontWeight: 800, margin: '4px 0' }}>Total : {texteQtes(t)}</div>
+              {!filtre && parFourn.length > 1 && (
+                <div style={{ fontSize: 13, color: 'var(--texte-2)', marginBottom: 6 }}>
+                  {parFourn.map(([f, q]) => (
+                    <div key={f}>
+                      {f} : {texteQtes(q)}
+                    </div>
+                  ))}
+                </div>
+              )}
+              <div className="liste" style={{ gap: 6 }}>
+                {ls.map((l) => (
+                  <button type="button" key={l.id} className="carte" style={{ textAlign: 'left', width: '100%' }} onClick={() => setFiche(l)}>
+                    <div className="corps">
+                      <div className="titre">
+                        {jourSemaine(l.date)} {jjmm(l.date)} · {l.fournisseur}
+                      </div>
+                      <div style={{ fontSize: 14, marginTop: 2 }}>{texteQtes(l)}</div>
+                      <div style={{ fontSize: 12, color: 'var(--texte-2)', marginTop: 2 }}>
+                        {l.par_nom ? `Par ${l.par_nom}` : ''}
+                        {l.note ? ` · ${l.note}` : ''}
+                      </div>
+                    </div>
+                  </button>
+                ))}
+              </div>
+            </div>
+          );
+        })}
+      </main>
+
+      {fiche && (
+        <FicheEnlevement
+          l={fiche}
+          fournisseurs={fournisseurs}
+          monNom={d.profil?.nom || ''}
+          peutModifier={!fiche.id || role === 'admin' || fiche.par === d.profil?.id}
+          onFermer={() => setFiche(null)}
+          onFait={() => {
+            setFiche(null);
+            charger();
+          }}
+        />
+      )}
+    </>
+  );
+}
+
+function FicheEnlevement({ l, fournisseurs, monNom, peutModifier, onFermer, onFait }) {
+  const nouveau = !l.id;
+  const [x, setX] = useState(() => ({ date: aujourdhui(), fournisseur: 'VSI', ...vide(), note: '', ...l }));
+  const [autre, setAutre] = useState(!fournisseurs.includes(l.fournisseur || 'VSI') ? l.fournisseur : '');
+  const [occupe, setOccupe] = useState(false);
+  const choix = fournisseurs.includes(x.fournisseur) && !autre ? x.fournisseur : 'autre';
+
+  const qte = (k, delta) => setX((y) => ({ ...y, [k]: Math.max(0, (Number(y[k]) || 0) + delta) }));
+
+  async function enregistrer() {
+    const fournisseur = choix === 'autre' ? autre.trim() : x.fournisseur;
+    if (!fournisseur) return window.alert('Choisis le fournisseur.');
+    if (!PIECES.some(([k]) => Number(x[k]) > 0)) return window.alert('Mets au moins une quantité.');
+    setOccupe(true);
+    const ligne = {
+      date: x.date || aujourdhui(),
+      fournisseur,
+      pare_chocs: Number(x.pare_chocs) || 0,
+      phares: Number(x.phares) || 0,
+      capots: Number(x.capots) || 0,
+      ailes: Number(x.ailes) || 0,
+      note: x.note?.trim() || null
+    };
+    const res = nouveau ? await supabase.from('enlevements').insert({ ...ligne, par_nom: monNom || null }) : await supabase.from('enlevements').update(ligne).eq('id', l.id);
+    setOccupe(false);
+    if (res.error) return window.alert(`Enregistrement impossible : ${res.error.message}`);
+    onFait();
+  }
+
+  async function supprimer() {
+    if (!window.confirm('Supprimer cet enlèvement ?')) return;
+    const { error } = await supabase.from('enlevements').delete().eq('id', l.id);
+    if (error) return window.alert(`Suppression impossible : ${error.message}`);
+    onFait();
+  }
+
+  return (
+    <Feuille
+      titre={nouveau ? 'Nouvel enlèvement' : 'Enlèvement'}
+      onFermer={onFermer}
+      pied={
+        peutModifier ? (
+          <button type="button" className="btn btn-plein" style={{ background: BLEU, borderColor: BLEU, color: '#fff' }} onClick={enregistrer} disabled={occupe}>
+            {occupe ? 'Enregistrement…' : 'Enregistrer'}
+          </button>
+        ) : null
+      }
+    >
+      <Champ label="Date (aujourd’hui par défaut)">
+        <input type="date" value={x.date} onChange={(e) => setX((y) => ({ ...y, date: e.target.value }))} disabled={!peutModifier} />
+      </Champ>
+
+      <div className="lab">Fournisseur</div>
+      <Segments
+        valeur={choix}
+        onChange={(v) => {
+          if (!peutModifier) return;
+          if (v === 'autre') setAutre(autre || ' ');
+          else {
+            setAutre('');
+            setX((y) => ({ ...y, fournisseur: v }));
+          }
+        }}
+        options={[...fournisseurs.map((f) => [f, f]), ['autre', 'Autre']]}
+      />
+      {choix === 'autre' && (
+        <Champ label="Nom du fournisseur">
+          <input value={autre.trimStart()} onChange={(e) => setAutre(e.target.value)} placeholder="Ex. un autre casse" disabled={!peutModifier} />
+        </Champ>
+      )}
+
+      <div className="lab">Quantités récupérées</div>
+      {PIECES.map(([k, lib]) => (
+        <div key={k} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '6px 0', borderBottom: '1px solid var(--bord, #eee)' }}>
+          <span style={{ flex: 1, fontSize: 16, fontWeight: 700 }}>{lib}</span>
+          <button type="button" className="btn" style={{ height: 40, width: 44, padding: 0, fontSize: 20 }} onClick={() => qte(k, -1)} disabled={!peutModifier} aria-label={`${lib} moins un`}>
+            −
+          </button>
+          <input
+            inputMode="numeric"
+            aria-label={`Quantité de ${lib.toLowerCase()}`}
+            style={{ width: 64, textAlign: 'center', fontSize: 18, fontWeight: 800 }}
+            value={x[k]}
+            disabled={!peutModifier}
+            onChange={(e) => setX((y) => ({ ...y, [k]: e.target.value.replace(/\D/g, '') }))}
+          />
+          <button type="button" className="btn" style={{ height: 40, width: 44, padding: 0, fontSize: 20 }} onClick={() => qte(k, 1)} disabled={!peutModifier} aria-label={`${lib} plus un`}>
+            +
+          </button>
+        </div>
+      ))}
+
+      <Champ label="Note (facultatif)">
+        <input value={x.note || ''} onChange={(e) => setX((y) => ({ ...y, note: e.target.value }))} disabled={!peutModifier} />
+      </Champ>
+      {!nouveau && l.par_nom && <div className="aide">Noté par {l.par_nom}</div>}
+      {!nouveau && peutModifier && (
+        <button type="button" className="btn btn-danger btn-plein" style={{ marginTop: 10 }} onClick={supprimer}>
+          Supprimer cet enlèvement
+        </button>
+      )}
+    </Feuille>
+  );
+}
