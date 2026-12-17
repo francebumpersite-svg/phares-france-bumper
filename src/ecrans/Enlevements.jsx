@@ -19,6 +19,11 @@ const aujourdhui = () => {
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 };
+const maintenant = () => {
+  const d = new Date();
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+};
+const hhmm = (h) => (h ? String(h).slice(0, 5).replace(':', 'h') : '');
 const jjmm = (iso) => {
   const [a, m, j] = iso.split('-');
   return `${j}/${m}/${a}`;
@@ -52,7 +57,7 @@ export default function Enlevements() {
   const [filtre, setFiltre] = useState(''); // '' = tous les fournisseurs
 
   async function charger() {
-    const { data, error } = await supabase.from('enlevements').select('*').order('date', { ascending: false }).order('cree_le', { ascending: false }).limit(1000);
+    const { data, error } = await supabase.from('enlevements').select('*').order('date', { ascending: false }).order('heure', { ascending: false, nullsFirst: false }).order('cree_le', { ascending: false }).limit(1000);
     if (error) return setErreur(error.message);
     setErreur('');
     setLignes(data || []);
@@ -146,7 +151,8 @@ export default function Enlevements() {
                   <button type="button" key={l.id} className="carte" style={{ textAlign: 'left', width: '100%' }} onClick={() => setFiche(l)}>
                     <div className="corps">
                       <div className="titre">
-                        {jourSemaine(l.date)} {jjmm(l.date)} · {l.fournisseur}
+                        {jourSemaine(l.date)} {jjmm(l.date)}
+                        {l.heure ? ` à ${hhmm(l.heure)}` : ''} · {l.fournisseur}
                       </div>
                       <div style={{ fontSize: 14, marginTop: 2 }}>{texteQtes(l)}</div>
                       <div style={{ fontSize: 12, color: 'var(--texte-2)', marginTop: 2 }}>
@@ -181,7 +187,7 @@ export default function Enlevements() {
 
 function FicheEnlevement({ l, fournisseurs, monNom, peutModifier, onFermer, onFait }) {
   const nouveau = !l.id;
-  const [x, setX] = useState(() => ({ date: aujourdhui(), fournisseur: 'VSI', ...vide(), note: '', ...l }));
+  const [x, setX] = useState(() => ({ date: aujourdhui(), heure: maintenant(), fournisseur: 'VSI', ...vide(), note: '', ...l, ...(l.heure ? { heure: String(l.heure).slice(0, 5) } : {}) }));
   const [autre, setAutre] = useState(!fournisseurs.includes(l.fournisseur || 'VSI') ? l.fournisseur : '');
   const [occupe, setOccupe] = useState(false);
   const choix = fournisseurs.includes(x.fournisseur) && !autre ? x.fournisseur : 'autre';
@@ -195,6 +201,7 @@ function FicheEnlevement({ l, fournisseurs, monNom, peutModifier, onFermer, onFa
     setOccupe(true);
     const ligne = {
       date: x.date || aujourdhui(),
+      heure: x.heure || null,
       fournisseur,
       pare_chocs: Number(x.pare_chocs) || 0,
       phares: Number(x.phares) || 0,
@@ -227,9 +234,14 @@ function FicheEnlevement({ l, fournisseurs, monNom, peutModifier, onFermer, onFa
         ) : null
       }
     >
-      <Champ label="Date (aujourd’hui par défaut)">
-        <input type="date" value={x.date} onChange={(e) => setX((y) => ({ ...y, date: e.target.value }))} disabled={!peutModifier} />
-      </Champ>
+      <div className="deux">
+        <Champ label="Date (aujourd’hui par défaut)">
+          <input type="date" value={x.date} onChange={(e) => setX((y) => ({ ...y, date: e.target.value }))} disabled={!peutModifier} />
+        </Champ>
+        <Champ label="Heure (maintenant par défaut)">
+          <input type="time" value={x.heure || ''} onChange={(e) => setX((y) => ({ ...y, heure: e.target.value }))} disabled={!peutModifier} />
+        </Champ>
+      </div>
 
       <div className="lab">Fournisseur</div>
       <Segments
@@ -251,6 +263,7 @@ function FicheEnlevement({ l, fournisseurs, monNom, peutModifier, onFermer, onFa
       )}
 
       <div className="lab">Quantités récupérées</div>
+      <div className="aide" style={{ marginTop: 0 }}>Tape le nombre dans la case, ou utilise − et +.</div>
       {PIECES.map(([k, lib]) => (
         <div key={k} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '6px 0', borderBottom: '1px solid var(--bord, #eee)' }}>
           <span style={{ flex: 1, fontSize: 16, fontWeight: 700 }}>{lib}</span>
@@ -258,12 +271,19 @@ function FicheEnlevement({ l, fournisseurs, monNom, peutModifier, onFermer, onFa
             −
           </button>
           <input
+            type="text"
             inputMode="numeric"
+            pattern="[0-9]*"
             aria-label={`Quantité de ${lib.toLowerCase()}`}
-            style={{ width: 64, textAlign: 'center', fontSize: 18, fontWeight: 800 }}
+            style={{ width: 84, height: 44, textAlign: 'center', fontSize: 20, fontWeight: 800, border: `2px solid ${BLEU}`, borderRadius: 10 }}
             value={x[k]}
             disabled={!peutModifier}
-            onChange={(e) => setX((y) => ({ ...y, [k]: e.target.value.replace(/\D/g, '') }))}
+            onFocus={(e) => e.target.select()}
+            onChange={(e) => {
+              const v = e.target.value.replace(/\D/g, '').replace(/^0+(?=\d)/, '').slice(0, 4);
+              setX((y) => ({ ...y, [k]: v }));
+            }}
+            onBlur={() => setX((y) => ({ ...y, [k]: y[k] === '' ? 0 : Number(y[k]) }))}
           />
           <button type="button" className="btn" style={{ height: 40, width: 44, padding: 0, fontSize: 20 }} onClick={() => qte(k, 1)} disabled={!peutModifier} aria-label={`${lib} plus un`}>
             +
