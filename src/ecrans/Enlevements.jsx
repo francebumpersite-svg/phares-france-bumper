@@ -3,7 +3,7 @@
 // Le patron voit combien a été récupéré chaque semaine, au total et par fournisseur.
 import { useEffect, useMemo, useState } from 'react';
 import { useDonnees } from '../lib/donnees.jsx';
-import { supabase } from '../lib/supabase.js';
+import { appelFonction, supabase } from '../lib/supabase.js';
 import { Champ, Feuille, Segments, Vide } from '../composants/ui.jsx';
 
 const FOURNISSEURS = ['VSI', 'Chimirec'];
@@ -209,9 +209,11 @@ function FicheEnlevement({ l, fournisseurs, monNom, peutModifier, onFermer, onFa
       ailes: Number(x.ailes) || 0,
       note: x.note?.trim() || null
     };
-    const res = nouveau ? await supabase.from('enlevements').insert({ ...ligne, par_nom: monNom || null }) : await supabase.from('enlevements').update(ligne).eq('id', l.id);
+    const res = nouveau ? await supabase.from('enlevements').insert({ ...ligne, par_nom: monNom || null }).select('id').single() : await supabase.from('enlevements').update(ligne).eq('id', l.id);
     setOccupe(false);
     if (res.error) return window.alert(`Enregistrement impossible : ${res.error.message}`);
+    // Prévient le patron sur son téléphone (notification)
+    if (nouveau && res.data?.id) appelFonction('notif-enlevement', { id: res.data.id }).catch(() => {});
     onFait();
   }
 

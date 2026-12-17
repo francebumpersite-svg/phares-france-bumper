@@ -108,7 +108,7 @@ function Coque() {
 
   // Appui sur la notification de 18 h 30 : ouvre l'onglet Chiffre d'affaires
   useEffect(() => {
-    if (window.location.hash === '#chiffre') setOnglet('chiffre');
+    if (['#chiffre', '#enlevements'].includes(window.location.hash)) setOnglet(window.location.hash.slice(1));
     const surMessage = (e) => e.data?.type === 'ouvrir-onglet' && setOnglet(e.data.onglet);
     navigator.serviceWorker?.addEventListener('message', surMessage);
     // Depuis l'appli elle-même (ex. « Créer l'acompte » dans Listes envoyées)

@@ -20,3 +20,6 @@ verify_jwt = false
 
 [functions.stats-pare-chocs]
 verify_jwt = false
+
+[functions.notif-enlevement]
+verify_jwt = false

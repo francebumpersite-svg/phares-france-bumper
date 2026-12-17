@@ -1,4 +1,4 @@
-// Notifications de l'appli (chiffre d'affaires du jour à 18 h 30)
+// Notifications de l'appli (chiffre d'affaires du jour à 18 h 30, enlèvements de pièces…)
 self.addEventListener('push', (event) => {
   let d = {};
   try {
@@ -11,21 +11,22 @@ self.addEventListener('push', (event) => {
       body: d.corps || '',
       icon: 'icon-192.png',
       badge: 'icon-192.png',
-      tag: 'chiffre-affaires',
+      tag: d.tag || 'chiffre-affaires',
       renotify: true,
-      data: { url: d.url || './' }
+      data: { url: d.url || './', onglet: d.onglet || 'chiffre' }
     })
   );
 });
 
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
-  const cible = new URL((event.notification.data && event.notification.data.url) || './', self.registration.scope).href + '#chiffre';
+  const onglet = (event.notification.data && event.notification.data.onglet) || 'chiffre';
+  const cible = new URL((event.notification.data && event.notification.data.url) || './', self.registration.scope).href + '#' + onglet;
   event.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((fenetres) => {
       for (const f of fenetres) {
         if ('focus' in f) {
-          f.postMessage({ type: 'ouvrir-onglet', onglet: 'chiffre' });
+          f.postMessage({ type: 'ouvrir-onglet', onglet });
           return f.focus();
         }
       }
