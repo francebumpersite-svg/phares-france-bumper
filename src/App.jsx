@@ -15,6 +15,7 @@ import Retours from './ecrans/Retours.jsx';
 import Acomptes from './ecrans/Acomptes.jsx';
 import PareChocs from './ecrans/PareChocs.jsx';
 import Enlevements from './ecrans/Enlevements.jsx';
+import Transport from './ecrans/Transport.jsx';
 import VenteVendeur from './ecrans/VenteVendeur.jsx';
 import Reglages from './ecrans/Reglages.jsx';
 import Homologation from './ecrans/Homologation.jsx';
@@ -92,6 +93,8 @@ function Coque() {
     if (role === 'admin' || role === 'chine') ajouter({ id: 'pare_chocs', label: 'Commande pare-chocs' });
     // Acomptes fournisseurs : le patron et Moussa (rôle chine)
     if (patron || role === 'chine') ajouter({ id: 'acomptes', label: 'Acomptes' });
+    // Transport (prix, poids, volume, transporteur, RIB, suivi, photos, versements) : le patron et Moussa
+    if (patron || role === 'chine') ajouter({ id: 'transport', label: 'Transport' });
     // Homologation phares : pour tout le monde (aussi Moussa)
     if (base.length) ajouter({ id: 'homologation', label: 'Homologation phares' });
     // Étiquettes de phares : administrateur, vendeurs, lecture seule (pas le collègue en Chine)
@@ -278,6 +281,7 @@ function Coque() {
       {actif === 'meilleures_ventes' && <MeilleuresVentes />}
       {actif === 'retours' && <Retours />}
       {actif === 'acomptes' && (patron || role === 'chine') && <Acomptes />}
+      {actif === 'transport' && (patron || role === 'chine') && <Transport />}
       {actif === 'enlevements' && ['admin', 'vendeur', 'lecteur'].includes(role) && <Enlevements />}
       {actif === 'pare_chocs' && (role === 'admin' || role === 'chine') && <PareChocs />}
       {actif === 'homologation' && <Homologation />}
