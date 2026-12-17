@@ -55,9 +55,16 @@ export default function Enlevements() {
   const [erreur, setErreur] = useState('');
   const [fiche, setFiche] = useState(null); // {} = nouvel enlèvement, sinon la ligne à modifier
   const [filtre, setFiltre] = useState(''); // '' = tous les fournisseurs
+  const [envoi, setEnvoi] = useState(null); // enlèvement dont on envoie le récap au fournisseur
 
   async function charger() {
-    const { data, error } = await supabase.from('enlevements').select('*').order('date', { ascending: false }).order('heure', { ascending: false, nullsFirst: false }).order('cree_le', { ascending: false }).limit(1000);
+    const { data, error } = await supabase
+      .from('enlevements')
+      .select('*')
+      .order('date', { ascending: false })
+      .order('heure', { ascending: false, nullsFirst: false })
+      .order('cree_le', { ascending: false })
+      .limit(1000);
     if (error) return setErreur(error.message);
     setErreur('');
     setLignes(data || []);
@@ -121,7 +128,9 @@ export default function Enlevements() {
           </div>
         )}
 
-        {lignes && !vues.length && <Vide titre="Aucun enlèvement" texte={peutAjouter ? 'Appuie sur « + Nouvel enlèvement » après chaque passage chez un fournisseur.' : 'Les enlèvements notés apparaîtront ici.'} />}
+        {lignes && !vues.length && (
+          <Vide titre="Aucun enlèvement" texte={peutAjouter ? 'Appuie sur « + Nouvel enlèvement » après chaque passage chez un fournisseur.' : 'Les enlèvements notés apparaîtront ici.'} />
+        )}
 
         {semaines.map(([lun, ls]) => {
           const t = somme(ls);
@@ -175,17 +184,23 @@ export default function Enlevements() {
           monNom={d.profil?.nom || ''}
           peutModifier={!fiche.id || role === 'admin' || fiche.par === d.profil?.id}
           onFermer={() => setFiche(null)}
-          onFait={() => {
+          onFait={(ligne) => {
             setFiche(null);
             charger();
+            if (ligne) setEnvoi(ligne);
+          }}
+          onEnvoyer={(ligne) => {
+            setFiche(null);
+            setEnvoi(ligne);
           }}
         />
       )}
+      {envoi && <EnvoiFournisseur e={envoi} monNom={d.profil?.nom || ''} peutEcrire={peutAjouter} onFermer={() => setEnvoi(null)} />}
     </>
   );
 }
 
-function FicheEnlevement({ l, fournisseurs, monNom, peutModifier, onFermer, onFait }) {
+function FicheEnlevement({ l, fournisseurs, monNom, peutModifier, onFermer, onFait, onEnvoyer }) {
   const nouveau = !l.id;
   const [x, setX] = useState(() => ({ date: aujourdhui(), heure: maintenant(), fournisseur: 'VSI', ...vide(), note: '', ...l, ...(l.heure ? { heure: String(l.heure).slice(0, 5) } : {}) }));
   const [autre, setAutre] = useState(!fournisseurs.includes(l.fournisseur || 'VSI') ? l.fournisseur : '');
@@ -209,12 +224,19 @@ function FicheEnlevement({ l, fournisseurs, monNom, peutModifier, onFermer, onFa
       ailes: Number(x.ailes) || 0,
       note: x.note?.trim() || null
     };
-    const res = nouveau ? await supabase.from('enlevements').insert({ ...ligne, par_nom: monNom || null }).select('id').single() : await supabase.from('enlevements').update(ligne).eq('id', l.id);
+    const res = nouveau
+      ? await supabase
+          .from('enlevements')
+          .insert({ ...ligne, par_nom: monNom || null })
+          .select('*')
+          .single()
+      : await supabase.from('enlevements').update(ligne).eq('id', l.id);
     setOccupe(false);
     if (res.error) return window.alert(`Enregistrement impossible : ${res.error.message}`);
     // Prévient le patron sur son téléphone (notification)
     if (nouveau && res.data?.id) appelFonction('notif-enlevement', { id: res.data.id }).catch(() => {});
-    onFait();
+    // Nouvel enlèvement : on propose tout de suite d'envoyer le récap au fournisseur
+    onFait(nouveau ? res.data : null);
   }
 
   async function supprimer() {
@@ -265,7 +287,9 @@ function FicheEnlevement({ l, fournisseurs, monNom, peutModifier, onFermer, onFa
       )}
 
       <div className="lab">Quantités récupérées</div>
-      <div className="aide" style={{ marginTop: 0 }}>Tape le nombre dans la case, ou utilise − et +.</div>
+      <div className="aide" style={{ marginTop: 0 }}>
+        Tape le nombre dans la case, ou utilise − et +.
+      </div>
       {PIECES.map(([k, lib]) => (
         <div key={k} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '6px 0', borderBottom: '1px solid var(--bord, #eee)' }}>
           <span style={{ flex: 1, fontSize: 16, fontWeight: 700 }}>{lib}</span>
@@ -282,7 +306,10 @@ function FicheEnlevement({ l, fournisseurs, monNom, peutModifier, onFermer, onFa
             disabled={!peutModifier}
             onFocus={(e) => e.target.select()}
             onChange={(e) => {
-              const v = e.target.value.replace(/\D/g, '').replace(/^0+(?=\d)/, '').slice(0, 4);
+              const v = e.target.value
+                .replace(/\D/g, '')
+                .replace(/^0+(?=\d)/, '')
+                .slice(0, 4);
               setX((y) => ({ ...y, [k]: v }));
             }}
             onBlur={() => setX((y) => ({ ...y, [k]: y[k] === '' ? 0 : Number(y[k]) }))}
@@ -297,11 +324,107 @@ function FicheEnlevement({ l, fournisseurs, monNom, peutModifier, onFermer, onFa
         <input value={x.note || ''} onChange={(e) => setX((y) => ({ ...y, note: e.target.value }))} disabled={!peutModifier} />
       </Champ>
       {!nouveau && l.par_nom && <div className="aide">Noté par {l.par_nom}</div>}
+      {!nouveau && (
+        <button type="button" className="btn btn-plein" style={{ marginTop: 10, background: '#25d366', borderColor: '#25d366', color: '#fff' }} onClick={() => onEnvoyer(l)}>
+          📤 Envoyer le récap au fournisseur
+        </button>
+      )}
       {!nouveau && peutModifier && (
         <button type="button" className="btn btn-danger btn-plein" style={{ marginTop: 10 }} onClick={supprimer}>
           Supprimer cet enlèvement
         </button>
       )}
+    </Feuille>
+  );
+}
+
+// Récap envoyé au fournisseur après l'enlèvement (WhatsApp ou SMS), message prêt
+function messageFournisseur(e, nom) {
+  const [a, m, j] = String(e.date).split('-');
+  const jour = new Date(`${e.date}T12:00:00`).toLocaleDateString('fr-FR', { weekday: 'long' });
+  const heure = e.heure ? ` à ${String(e.heure).slice(0, 5).replace(':', 'h')}` : '';
+  const lignes = PIECES.filter(([k]) => Number(e[k]) > 0).map(([k, lib]) => `- ${lib} : ${e[k]}`);
+  const total = PIECES.reduce((t, [k]) => t + (Number(e[k]) || 0), 0);
+  return [
+    `Bonjour ${e.fournisseur},`,
+    '',
+    `France Bumper (Taverny) : enlèvement effectué le ${jour} ${j}/${m}/${a}${heure}.`,
+    '',
+    'Pièces récupérées :',
+    ...lignes,
+    `Total : ${total} pièce${total > 1 ? 's' : ''}`,
+    '',
+    `Récupéré par : ${e.par_nom || nom || 'France Bumper'}`,
+    '',
+    'Merci et bonne journée.',
+    'France Bumper'
+  ].join('\n');
+}
+// 06 12 34 56 78 → 33612345678 (format international demandé par WhatsApp)
+function numeroWhatsapp(t) {
+  let n = String(t || '').replace(/[^\d+]/g, '');
+  if (n.startsWith('+')) n = n.slice(1);
+  else if (n.startsWith('00')) n = n.slice(2);
+  else if (n.startsWith('0') && n.length === 10) n = `33${n.slice(1)}`;
+  return n.replace(/\D/g, '');
+}
+
+function EnvoiFournisseur({ e, monNom, peutEcrire, onFermer }) {
+  const [tel, setTel] = useState('');
+  const [telSauve, setTelSauve] = useState('');
+  const [texte, setTexte] = useState(() => messageFournisseur(e, monNom));
+  useEffect(() => {
+    supabase
+      .from('enlevement_fournisseurs')
+      .select('telephone')
+      .eq('nom', e.fournisseur)
+      .maybeSingle()
+      .then(({ data }) => {
+        setTel(data?.telephone || '');
+        setTelSauve(data?.telephone || '');
+      });
+  }, [e.fournisseur]);
+
+  async function garderNumero() {
+    if (!peutEcrire || tel.trim() === telSauve) return;
+    const { error } = await supabase.from('enlevement_fournisseurs').upsert({ nom: e.fournisseur, telephone: tel.trim() || null, maj: new Date().toISOString() });
+    if (!error) setTelSauve(tel.trim());
+  }
+
+  const ios = /iPhone|iPad|iPod/i.test(navigator.userAgent);
+  const ouvrir = async (url) => {
+    await garderNumero();
+    window.location.href = url;
+  };
+  const wa = () => {
+    const n = numeroWhatsapp(tel);
+    ouvrir(n ? `https://wa.me/${n}?text=${encodeURIComponent(texte)}` : `https://wa.me/?text=${encodeURIComponent(texte)}`);
+  };
+  const sms = () => {
+    const n = String(tel || '').replace(/[^\d+]/g, '');
+    ouvrir(`sms:${n}${ios ? '&' : '?'}body=${encodeURIComponent(texte)}`);
+  };
+
+  return (
+    <Feuille titre={`Prévenir ${e.fournisseur}`} onFermer={onFermer}>
+      <div className="aide" style={{ marginTop: 0 }}>
+        ✅ Enlèvement enregistré. Envoie le récap à <strong>{e.fournisseur}</strong> en un appui.
+      </div>
+      <Champ label={`Numéro de ${e.fournisseur} (gardé pour la prochaine fois)`}>
+        <input type="tel" inputMode="tel" value={tel} onChange={(ev) => setTel(ev.target.value)} onBlur={garderNumero} placeholder="Ex. 06 12 34 56 78" disabled={!peutEcrire} />
+      </Champ>
+      <div className="deux" style={{ margin: '10px 0' }}>
+        <button type="button" className="btn btn-plein" style={{ background: '#25d366', borderColor: '#25d366', color: '#fff', height: 52, fontSize: 17 }} onClick={wa}>
+          WhatsApp
+        </button>
+        <button type="button" className="btn btn-plein" style={{ background: BLEU, borderColor: BLEU, color: '#fff', height: 52, fontSize: 17 }} onClick={sms}>
+          SMS
+        </button>
+      </div>
+      {!tel.trim() && <div className="aide">Sans numéro, WhatsApp et les Messages s’ouvrent et tu choisis le contact.</div>}
+      <Champ label="Message (tu peux le modifier)">
+        <textarea rows={12} value={texte} onChange={(ev) => setTexte(ev.target.value)} style={{ width: '100%', fontSize: 14 }} />
+      </Champ>
     </Feuille>
   );
 }
