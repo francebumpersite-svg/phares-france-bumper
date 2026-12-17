@@ -11,9 +11,11 @@
   "dependencies": {
     "@supabase/supabase-js": "^2.119.0",
     "bwip-js": "^4.11.4",
+    "fflate": "^0.8.4",
     "idb-keyval": "^6.2.1",
     "jspdf": "^4.2.1",
     "jsqr": "^1.4.0",
+    "pdfjs-dist": "^6.5.438",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "xlsx": "^0.18.5",

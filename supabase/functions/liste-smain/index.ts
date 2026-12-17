@@ -21,7 +21,9 @@ Réponds UNIQUEMENT avec un objet JSON (sans texte autour, sans balises) :
       "description": "autres précisions utiles traduites en français (LED, xénon, version…), sinon null",
       "qte": 1,
       "prix_rmb": "prix UNITAIRE en yuans (¥, RMB, 元) si écrit, sinon null",
-      "prix_eur": "prix UNITAIRE en euros si écrit, sinon null"
+      "prix_eur": "prix UNITAIRE en euros si écrit, sinon null",
+      "rang": "SEULEMENT pour un tableau : numéro écrit entre crochets [ligne N] au début de la ligne du tableau où est cet article, sinon null",
+      "photo": "SEULEMENT pour une image : cadre de la photo du phare de cet article {\"x\":0,\"y\":0,\"l\":0,\"h\":0} en pixels (x,y = coin haut-gauche), ou null s'il n'y a pas de photo pour cet article"
     }
   ]
 }
@@ -29,7 +31,10 @@ Règles :
 - qte = quantité de l'article (1 si rien n'est écrit).
 - Si la liste ne donne qu'un prix total pour une ligne, divise-le par la quantité pour le prix unitaire.
 - Un prix sans monnaie sur une liste chinoise est en yuans.
-- Les nombres sont des nombres JSON (pas de texte, pas de symbole).`;
+- Les nombres sont des nombres JSON (pas de texte, pas de symbole).
+- Photos (liste en image) : beaucoup de listes ont une petite photo du phare à côté de chaque article. Donne le cadre de
+  CETTE photo seulement (pas le texte), bien ajusté sur la photo. Deux articles ne partagent pas la même photo, sauf si
+  la liste montre une seule photo pour plusieurs lignes.`;
 
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
@@ -51,7 +56,12 @@ Deno.serve(async (req) => {
   // deno-lint-ignore no-explicit-any
   const contenu: any[] = [];
   if (f?.b64 && f.type === "application/pdf") contenu.push({ type: "document", source: { type: "base64", media_type: "application/pdf", data: String(f.b64) } });
-  else if (f?.b64) contenu.push({ type: "image", source: { type: "base64", media_type: f.type || "image/jpeg", data: String(f.b64) } });
+  else if (f?.b64) {
+    contenu.push({ type: "image", source: { type: "base64", media_type: f.type || "image/jpeg", data: String(f.b64) } });
+    const L = Number(corps.largeur) || 0;
+    const H = Number(corps.hauteur) || 0;
+    if (L && H) contenu.push({ type: "text", text: `L'image fait ${L} × ${H} pixels (0,0 = coin haut-gauche).` });
+  }
   else if (texte.trim()) contenu.push({ type: "text", text: `Voici la liste (tableau ou texte copié) :\n\n${texte}` });
   else return json({ erreur: "Aucune liste reçue." }, 400);
   contenu.push({ type: "text", text: CONSIGNE });

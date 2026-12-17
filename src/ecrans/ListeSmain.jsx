@@ -6,6 +6,7 @@ import { appelFonction, supabase, urlPhoto } from '../lib/supabase.js';
 import { changesEnCache, notreTaux, tauxEnCache } from '../lib/taux.js';
 import { Champ, Feuille, PhotoGrande, Segments, Vide } from '../composants/ui.jsx';
 import { compresserPhoto, normaliser, uid } from '../lib/outils.js';
+import { imagePourLecture, lireExcel, pagesPdf, rogner } from '../lib/smainFichier.js';
 
 const n2 = (v) => (v === '' || v == null || Number.isNaN(Number(String(v).replace(',', '.').replace(/\s/g, ''))) ? null : Math.round(Number(String(v).replace(',', '.').replace(/\s/g, '')) * 100) / 100);
 const fmt = (v, dec = 2) => new Intl.NumberFormat('fr-FR', { minimumFractionDigits: dec, maximumFractionDigits: dec }).format(v || 0);
@@ -49,6 +50,35 @@ function totaux(lignes) {
   }
   return { qte, rmb, eur, avant, arriere, sansPrix };
 }
+// Photo du phare d'une ligne : petite vignette, appui = en grand
+function MiniPhoto({ chemin, taille = 56 }) {
+  const [grand, setGrand] = useState(false);
+  return (
+    <>
+      <span
+        role="button"
+        tabIndex={0}
+        className="vignette"
+        style={{ width: taille, height: taille, flex: 'none' }}
+        onClick={(e) => {
+          e.stopPropagation();
+          e.preventDefault();
+          setGrand(true);
+        }}
+        onKeyDown={(e) => e.key === 'Enter' && setGrand(true)}
+        aria-label="Agrandir la photo du phare"
+      >
+        <img src={urlPhoto(chemin)} alt="Phare" loading="lazy" />
+      </span>
+      {grand && (
+        <div onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()} role="presentation">
+          <PhotoGrande url={urlPhoto(chemin)} onFermer={() => setGrand(false)} />
+        </div>
+      )}
+    </>
+  );
+}
+
 const nomLigne = (l) => [l.marque, l.modele, l.annees].filter(Boolean).join(' ') || l.reference || 'Article';
 
 export default function ListeSmain() {
@@ -160,6 +190,7 @@ export default function ListeSmain() {
               const p = prix(m);
               return (
                 <button type="button" className="carte" key={`${m.liste.id}-${m.id || i}`} onClick={() => setOuverte(m.liste.id)} style={{ textAlign: 'left', width: '100%' }}>
+                  {m.photo && <MiniPhoto chemin={m.photo} taille={64} />}
                   <div className="corps">
                     <div className="titre" style={{ fontSize: 15 }}>
                       {nomLigne(m)}
@@ -210,7 +241,7 @@ export default function ListeSmain() {
   );
 }
 
-const ligneVide = () => ({ id: uid(), categorie: 'avant', marque: '', modele: '', annees: '', cote: '', reference: '', description: '', qte: '1', prix_rmb: '', prix_eur: '' });
+const ligneVide = () => ({ id: uid(), categorie: 'avant', marque: '', modele: '', annees: '', cote: '', reference: '', description: '', qte: '1', prix_rmb: '', prix_eur: '', photo: '' });
 
 // Fichier → contenu à lire : image réduite, PDF tel quel, Excel / CSV en texte
 const enB64 = (blob) =>
@@ -222,17 +253,86 @@ const enB64 = (blob) =>
   });
 const estExcel = (f) => /\.(xlsx|xls|ods)$/i.test(f.name || '') || /spreadsheet|excel/.test(f.type || '');
 const estTexte = (f) => /\.(csv|txt)$/i.test(f.name || '') || /^text\//.test(f.type || '');
-async function contenuALire(f) {
-  if (f.type === 'application/pdf' || /\.pdf$/i.test(f.name || '')) return { fichier: { b64: await enB64(f), type: 'application/pdf' } };
-  if (estExcel(f)) {
-    const XLSX = await import('xlsx');
-    const wb = XLSX.read(await f.arrayBuffer(), { type: 'array' });
-    return { texte: wb.SheetNames.map((n) => `--- ${n} ---\n${XLSX.utils.sheet_to_csv(wb.Sheets[n])}`).join('\n\n') };
-  }
-  if (estTexte(f)) return { texte: await f.text() };
-  const blob = await compresserPhoto(f, 2000, 0.85);
-  return { fichier: { b64: await enB64(blob), type: 'image/jpeg' } };
+// Photo d'un phare (découpée ou tirée de l'Excel) → enregistrée, renvoie son chemin
+async function envoyerPhoto(blob) {
+  const petite = await compresserPhoto(blob, 900, 0.85);
+  const chemin = `smain/photos/${new Date().toISOString().slice(0, 7)}/${uid()}.jpg`;
+  const { error } = await supabase.storage.from('photos').upload(chemin, petite, { contentType: 'image/jpeg' });
+  return error ? '' : chemin;
 }
+
+// Lit un fichier : renvoie { date, titre, lignes } avec la photo de chaque phare quand le fichier en a
+async function lireFichier(f, avancer) {
+  const vers = (x) => ({
+    ...ligneVide(),
+    categorie: x.categorie === 'arriere' ? 'arriere' : 'avant',
+    marque: x.marque || '',
+    modele: x.modele || '',
+    annees: x.annees || '',
+    cote: ['gauche', 'droit', 'paire'].includes(x.cote) ? x.cote : '',
+    reference: x.reference || '',
+    description: x.description || '',
+    qte: txt(x.qte ?? 1),
+    prix_rmb: txt(n2(x.prix_rmb)),
+    prix_eur: txt(n2(x.prix_eur))
+  });
+  const res = { date: null, titre: null, lignes: [] };
+  const garder = (r) => {
+    if (!res.date && r.date) res.date = r.date;
+    if (!res.titre && r.titre) res.titre = r.titre;
+  };
+
+  if (estExcel(f)) {
+    const x = await lireExcel(f);
+    const d = await appelFonction('liste-smain', { texte: x.texte });
+    const r = d.resultat || {};
+    garder(r);
+    const lus = r.lignes || [];
+    // Photos : d'après le numéro [ligne N] ; sinon, dans l'ordre si le nombre correspond
+    const rangsPhotos = [...x.photos.keys()];
+    const sansRang = lus.every((l) => !Number(l.rang));
+    const pris = new Set();
+    for (let i = 0; i < lus.length; i++) {
+      const l = vers(lus[i]);
+      let medias = Number(lus[i].rang) ? x.photos.get(Number(lus[i].rang)) : null;
+      if (!medias && sansRang && rangsPhotos.length === lus.length) medias = x.photos.get(rangsPhotos[i]);
+      const media = (medias || []).find((m) => !pris.has(m)) || (medias || [])[0];
+      if (media) {
+        pris.add(media);
+        avancer(`Photos ${i + 1}/${lus.length}…`);
+        l.photo = await envoyerPhoto(x.blobDe(media));
+      }
+      res.lignes.push(l);
+    }
+    return res;
+  }
+  if (estTexte(f)) {
+    const d = await appelFonction('liste-smain', { texte: await f.text() });
+    garder(d.resultat || {});
+    res.lignes = (d.resultat?.lignes || []).map(vers);
+    return res;
+  }
+  // PDF (page par page) ou image : lecture + découpe de la photo de chaque phare
+  const estPdf = f.type === 'application/pdf' || /\.pdf$/i.test(f.name || '');
+  const images = estPdf ? await pagesPdf(f) : [await imagePourLecture(f)];
+  for (let p = 0; p < images.length; p++) {
+    const im = images[p];
+    if (images.length > 1) avancer(`Lecture page ${p + 1}/${images.length}…`);
+    const d = await appelFonction('liste-smain', { fichier: { b64: await enB64(im.blob), type: 'image/jpeg' }, largeur: im.largeur, hauteur: im.hauteur });
+    const r = d.resultat || {};
+    garder(r);
+    for (const x of r.lignes || []) {
+      const l = vers(x);
+      if (x.photo) {
+        const morceau = await rogner(im.blob, x.photo, im.largeur, im.hauteur).catch(() => null);
+        if (morceau) l.photo = await envoyerPhoto(morceau);
+      }
+      res.lignes.push(l);
+    }
+  }
+  return res;
+}
+
 // Fichier d'origine gardé avec la liste (photo réduite, PDF / Excel tels quels)
 async function envoyerFichier(f) {
   const image = !/pdf/i.test(f.type || '') && !estExcel(f) && !estTexte(f) && /^image\//.test(f.type || 'image/');
@@ -260,37 +360,29 @@ function FicheListe({ l, onFermer, onEnregistre }) {
   async function telecharger(liste) {
     setErreur('');
     let ajoutees = 0;
+    let photos = 0;
     for (let i = 0; i < liste.length; i++) {
       const f = liste[i];
-      setLecture(`Lecture de la liste ${liste.length > 1 ? `${i + 1}/${liste.length} ` : ''}…`);
+      const nom = liste.length > 1 ? `${i + 1}/${liste.length} ` : '';
+      setLecture(`Lecture de la liste ${nom}…`);
       try {
-        const [fic, contenu] = await Promise.all([envoyerFichier(f), contenuALire(f)]);
+        const [fic, res] = await Promise.all([envoyerFichier(f), lireFichier(f, (m) => setLecture(`Lecture de la liste ${nom}: ${m}`))]);
         setFichiers((x) => [...x, fic]);
-        const d = await appelFonction('liste-smain', contenu);
-        const res = d.resultat || {};
         if (res.date && /^\d{4}-\d{2}-\d{2}$/.test(res.date) && !l && i === 0) setDate(res.date);
-        if (res.titre && !titre) setTitre(res.titre);
-        const nouvelles = (res.lignes || []).map((x) => ({
-          ...ligneVide(),
-          categorie: x.categorie === 'arriere' ? 'arriere' : 'avant',
-          marque: x.marque || '',
-          modele: x.modele || '',
-          annees: x.annees || '',
-          cote: ['gauche', 'droit', 'paire'].includes(x.cote) ? x.cote : '',
-          reference: x.reference || '',
-          description: x.description || '',
-          qte: txt(x.qte ?? 1),
-          prix_rmb: txt(n2(x.prix_rmb)),
-          prix_eur: txt(n2(x.prix_eur))
-        }));
-        ajoutees += nouvelles.length;
-        setLignes((ls) => [...ls, ...nouvelles]);
+        if (res.titre) setTitre((t) => t || res.titre);
+        ajoutees += res.lignes.length;
+        photos += res.lignes.filter((x) => x.photo).length;
+        setLignes((ls) => [...ls, ...res.lignes]);
       } catch (e) {
         const m = e.message === 'CLE_MANQUANTE' || e.message === 'CLE_INVALIDE' ? 'La lecture automatique n’est pas configurée (clé Claude).' : e.message;
         setErreur(`${f.name || 'Fichier'} : ${m} Le fichier est gardé ; tu peux taper les lignes à la main.`);
       }
     }
-    setLecture(ajoutees ? `${ajoutees} ligne${ajoutees > 1 ? 's' : ''} lue${ajoutees > 1 ? 's' : ''} : vérifie-les avant d’enregistrer.` : '');
+    setLecture(
+      ajoutees
+        ? `${ajoutees} ligne${ajoutees > 1 ? 's' : ''} lue${ajoutees > 1 ? 's' : ''}, ${photos} photo${photos > 1 ? 's' : ''} de phare récupérée${photos > 1 ? 's' : ''} : vérifie avant d’enregistrer.`
+        : ''
+    );
   }
 
   async function enregistrer() {
@@ -308,7 +400,7 @@ function FicheListe({ l, onFermer, onEnregistre }) {
         // La monnaie manquante est enregistrée avec le taux du jour
         if (r == null && e != null && t) r = Math.round(e * t * 100) / 100;
         if (e == null && r != null && t) e = Math.round((r / t) * 100) / 100;
-        return { id: x.id, categorie: x.categorie, marque: x.marque.trim() || null, modele: x.modele.trim() || null, annees: x.annees.trim() || null, cote: x.cote || null, reference: x.reference.trim() || null, description: x.description.trim() || null, qte: n2(x.qte) ?? 1, prix_rmb: r, prix_eur: e };
+        return { id: x.id, categorie: x.categorie, marque: x.marque.trim() || null, modele: x.modele.trim() || null, annees: x.annees.trim() || null, cote: x.cote || null, reference: x.reference.trim() || null, description: x.description.trim() || null, qte: n2(x.qte) ?? 1, prix_rmb: r, prix_eur: e, photo: x.photo || null };
       })
     };
     const res = l ? await supabase.from('listes_smain').update(ligne).eq('id', l.id).select().single() : await supabase.from('listes_smain').insert(ligne).select().single();
@@ -373,6 +465,7 @@ function FicheListe({ l, onFermer, onEnregistre }) {
         <div className="bloc" key={x.id} style={{ marginBottom: 8 }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontWeight: 700, gap: 6 }}>
             <span>{i + 1}.</span>
+            {x.photo && <MiniPhoto chemin={x.photo} />}
             <select value={x.categorie} onChange={(e) => maj(x.id, { categorie: e.target.value })} style={{ flex: 1 }}>
               {Object.entries(CATEGORIES).map(([k, v]) => (
                 <option key={k} value={k}>
@@ -409,6 +502,11 @@ function FicheListe({ l, onFermer, onEnregistre }) {
           <Champ label="Référence">
             <input value={x.reference} onChange={(e) => maj(x.id, { reference: e.target.value })} />
           </Champ>
+          {x.photo && (
+            <button type="button" className="lien-btn" style={{ fontSize: 13, marginBottom: 6 }} onClick={() => maj(x.id, { photo: '' })}>
+              Retirer la photo de cette ligne
+            </button>
+          )}
           <Champ label="Précisions (LED, xénon…)">
             <input value={x.description} onChange={(e) => maj(x.id, { description: e.target.value })} />
           </Champ>
@@ -471,21 +569,52 @@ async function pdfListe(l) {
     doc.setFont(undefined, 'normal');
     y += 6;
   };
+  // Photos des phares (si la liste en a) : petite vignette au début de la ligne
+  const avecPhotos = (l.lignes || []).some((x) => x.photo);
+  const images = {};
+  if (avecPhotos) {
+    await Promise.all(
+      (l.lignes || [])
+        .filter((x) => x.photo)
+        .map(async (x) => {
+          try {
+            const b = await (await fetch(urlPhoto(x.photo))).blob();
+            images[x.photo] = await new Promise((ok) => {
+              const r = new FileReader();
+              r.onload = () => ok(r.result);
+              r.readAsDataURL(b);
+            });
+          } catch {
+            /* photo indisponible */
+          }
+        })
+    );
+  }
+  const dx = avecPhotos ? 16 : 0; // place de la vignette
+  const haut = avecPhotos ? 16 : 6;
   tete();
   for (const x of l.lignes || []) {
-    if (y > 280) {
+    if (y + haut > 290) {
       doc.addPage();
       y = 15;
       tete();
     }
     const p = prix(x);
+    if (images[x.photo]) {
+      try {
+        doc.addImage(images[x.photo], 'JPEG', 10, y - 4, 14, 14);
+      } catch {
+        /* image illisible */
+      }
+    }
+    const ty = avecPhotos ? y + 3 : y;
     const nom = ascii(`${x.categorie === 'arriere' ? 'AR' : 'AV'} ${nomLigne(x)}${x.cote ? ` ${COTES[x.cote] || ''}` : ''}${x.description ? ` - ${x.description}` : ''}`);
-    doc.text(doc.splitTextToSize(nom, 83)[0], 10, y);
-    doc.text(doc.splitTextToSize(ascii(x.reference), 43)[0] || '', 95, y);
-    doc.text(fmt(n2(x.qte) ?? 1, 0), 140, y);
-    doc.text(p.r != null ? ascii(fmt(p.r)) : '-', 155, y);
-    doc.text(p.e != null ? ascii(fmt(p.e)) : '-', 180, y);
-    y += 6;
+    doc.text(doc.splitTextToSize(nom, 83 - dx)[0], 10 + dx, ty);
+    doc.text(doc.splitTextToSize(ascii(x.reference), 43)[0] || '', 95, ty);
+    doc.text(fmt(n2(x.qte) ?? 1, 0), 140, ty);
+    doc.text(p.r != null ? ascii(fmt(p.r)) : '-', 155, ty);
+    doc.text(p.e != null ? ascii(fmt(p.e)) : '-', 180, ty);
+    y += haut;
   }
   return new File([doc.output('blob')], `Liste-Smain-${l.date}.pdf`, { type: 'application/pdf' });
 }
@@ -578,6 +707,7 @@ function DetailListe({ l, onFermer, onChange }) {
           const p = prix(x);
           return (
             <div key={x.id || i} className="carte">
+              {x.photo && <MiniPhoto chemin={x.photo} taille={64} />}
               <div className="corps">
                 <div className="titre" style={{ fontSize: 15 }}>
                   {nomLigne(x)}
