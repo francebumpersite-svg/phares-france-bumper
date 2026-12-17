@@ -113,7 +113,10 @@ export default function Base({ mode }) {
       /* rien */
     }
   };
-  const voitPrix = d.profil?.role === 'admin';
+  // Commande phare : le collègue en Chine (Moussa) a les mêmes droits que le patron sur la liste
+  // (prix dans le PDF, prix total, totaux et acomptes des listes envoyées) ; jamais le nom du fournisseur
+  const voitPrix = d.profil?.role === 'admin' || (d.profil?.role === 'chine' && mode === 'commande');
+  const voitTotaux = voitPrix;
 
   const basculer = (id) =>
     setSelection((s) => {
@@ -457,7 +460,7 @@ export default function Base({ mode }) {
         <ListesEnvoyees
           listes={listes || []}
           d={d}
-          voitPrix={voitPrix}
+          voitPrix={voitTotaux}
           onFermer={() => setHistorique(false)}
           onChange={setListes}
           onOuvrir={(p) => setFiche({ phare: p })}
@@ -507,6 +510,65 @@ const dateFr = (t) =>
 const dateListe = (l) =>
   new Date(l.cree_le).toLocaleString('fr-FR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }).replace(' ', ' à ');
 
+// Acompte d'une liste : déjà versé et reste à payer (¥ si le total en ¥ est connu, sinon €)
+const fmtN = (n, dec = 2) => new Intl.NumberFormat('fr-FR', { minimumFractionDigits: dec, maximumFractionDigits: dec }).format(Number(n) || 0);
+const yuanTexte = (v) => `${fmtN(v, Number.isInteger(Math.round(Number(v) * 100) / 100) ? 0 : 2)} ¥`;
+function resteAcompte(a) {
+  if (a.total_rmb != null) return { reste: Number(a.total_rmb) - Number(a.paye_rmb || 0), m: 'rmb' };
+  if (a.total_eur != null) return { reste: Number(a.total_eur) - Number(a.paye_eur || 0), m: 'eur' };
+  return null;
+}
+function ligneAcompte(a) {
+  const r = resteAcompte(a);
+  const verse = r?.m === 'eur' ? `${fmtN(a.paye_eur)} €` : yuanTexte(a.paye_rmb);
+  if (!r) return `Versé : ${verse}`;
+  if (r.reste <= 0.005) return `✅ Soldée · versé ${verse}`;
+  return `Versé ${verse} · reste ${r.m === 'eur' ? `${fmtN(r.reste)} €` : yuanTexte(r.reste)}`;
+}
+
+function BlocCommande({ t, nbTotal, a }) {
+  const r = a ? resteAcompte(a) : null;
+  const ligne = (lab, rmb, eur, fort) => (
+    <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, padding: '4px 0', fontWeight: fort ? 800 : 500, fontSize: fort ? 18 : 15 }}>
+      <span>{lab}</span>
+      <span style={{ textAlign: 'right' }}>{[rmb != null ? yuanTexte(rmb) : null, eur != null ? `${fmtN(eur)} €` : null].filter(Boolean).join(' · ') || '—'}</span>
+    </div>
+  );
+  return (
+    <div className="bloc" style={{ margin: '8px 0' }}>
+      <div className="lab" style={{ marginTop: 0 }}>
+        Quantité totale : {nbTotal} phare{nbTotal > 1 ? 's' : ''}
+      </div>
+      {a && (a.total_rmb != null || a.total_eur != null)
+        ? ligne('Montant total de la commande', a.total_rmb, a.total_eur, true)
+        : ligne('Montant total (prix actuels)', t.yuan || null, t.eur || null, true)}
+      {a && (a.total_rmb != null || a.total_eur != null) && (t.yuan || t.eur) ? ligne('Aux prix actuels', t.yuan || null, t.eur || null) : null}
+      {a ? (
+        <>
+          {ligne('Acompte versé', Number(a.paye_rmb) || (a.total_rmb != null ? 0 : null), Number(a.paye_eur) || (a.total_eur != null ? 0 : null))}
+          {r && (r.reste <= 0.005 ? <div style={{ fontWeight: 800, color: '#2b8a3e', padding: '4px 0' }}>✅ Commande soldée</div> : ligne('Reste à payer', r.m === 'rmb' ? r.reste : null, r.m === 'eur' ? r.reste : null, true))}
+          {(a.versements || []).length > 0 && (
+            <div className="aide" style={{ marginBottom: 0 }}>
+              {a.versements.map((v, i) => (
+                <div key={i}>
+                  {new Date(`${v.date}T12:00:00`).toLocaleDateString('fr-FR')} : {[v.rmb != null ? yuanTexte(v.rmb) : null, v.eur != null ? `${fmtN(v.eur)} €` : null].filter(Boolean).join(' · ')}
+                </div>
+              ))}
+            </div>
+          )}
+        </>
+      ) : (
+        <div className="aide" style={{ marginBottom: 0 }}>Pas encore d’acompte enregistré pour cette liste.</div>
+      )}
+      {(t.sansPrix > 0 || t.variantes > 0) && (
+        <div className="aide" style={{ marginBottom: 0 }}>
+          Pas compté dans les prix actuels : {[t.sansPrix ? pluriel(t.sansPrix, 'sans prix') : null, t.variantes ? pluriel(t.variantes, 'à plusieurs prix') : null].filter(Boolean).join(', ')}.
+        </div>
+      )}
+    </div>
+  );
+}
+
 function ListesEnvoyees({ listes, d, voitPrix, onFermer, onChange, onOuvrir, onSelectionner }) {
   const [ouverte, setOuverte] = useState(null);
   const role = d.profil?.role;
@@ -520,6 +582,11 @@ function ListesEnvoyees({ listes, d, voitPrix, onFermer, onChange, onOuvrir, onS
   const l = ouverte ? listes.find((x) => x.id === ouverte) : null;
   const patron = role === 'admin' && !!d.profil?.est_patron;
   const [acomptes, setAcomptes] = useState(null); // commandes (onglet Acomptes) reliées à la liste ouverte
+  const [paiements, setPaiements] = useState({}); // liste_id → { total_rmb, total_eur, paye_rmb, paye_eur, versements }
+  useEffect(() => {
+    if (!voitPrix) return;
+    supabase.rpc('acomptes_listes').then(({ data }) => setPaiements(Object.fromEntries((data || []).map((x) => [x.liste_id, x]))));
+  }, [voitPrix, listes.length]);
   const [creer, setCreer] = useState(false);
   const [edition, setEdition] = useState(false);
   useEffect(() => {
@@ -565,7 +632,7 @@ function ListesEnvoyees({ listes, d, voitPrix, onFermer, onChange, onOuvrir, onS
     const presents = items.filter((x) => parId[x.id]);
     const enCommande = presents.filter((x) => parId[x.id].en_commande);
     const aRemettre = presents.filter((x) => !parId[x.id].en_commande);
-    const peutModifier = role === 'admin' || l.par === d.profil?.id;
+    const peutModifier = role === 'admin' || role === 'chine' || l.par === d.profil?.id;
 
     async function renommer(nom) {
       const v = nom.trim() || null;
@@ -618,7 +685,7 @@ function ListesEnvoyees({ listes, d, voitPrix, onFermer, onChange, onOuvrir, onS
             ✏️ Modifier la liste (phares, quantités, réf.)
           </button>
         )}
-        {voitPrix && <div className="aide" style={{ fontWeight: 700 }}>Total aux prix actuels : {prixTexte(total(l))}</div>}
+        {voitPrix && <BlocCommande t={total(l)} nbTotal={nbPhares(l)} a={paiements[l.id]} />}
         {patron && acomptes && (
           <div className="bloc" style={{ margin: '8px 0' }}>
             {acomptes.length ? (
@@ -698,6 +765,7 @@ function ListesEnvoyees({ listes, d, voitPrix, onFermer, onChange, onOuvrir, onS
                 {nbPhares(x)} phare{nbPhares(x) > 1 ? 's' : ''} ({(x.phares || []).length} modèle{(x.phares || []).length > 1 ? 's' : ''})
                 {voitPrix ? ` · ${prixTexte(total(x))}` : ''}
               </div>
+              {voitPrix && paiements[x.id] && <div style={{ ...LIGNE_PETITE, fontWeight: 700 }}>{ligneAcompte(paiements[x.id])}</div>}
             </div>
           </button>
         ))}
