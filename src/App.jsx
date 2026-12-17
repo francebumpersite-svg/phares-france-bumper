@@ -54,6 +54,36 @@ export default function App() {
   );
 }
 
+// Une couleur par onglet, pour les reconnaître d'un coup d'œil (texte blanc ou foncé selon la couleur)
+const COULEURS = {
+  etiquettes: '#1f8a3b',
+  enlevements: '#1c64d1',
+  transport: '#e64980',
+  commande: '#f76707',
+  commande2: '#8d3b12',
+  a_commander: '#7048e8',
+  dropshipping: '#74c0fc',
+  base: '#862e9c',
+  base2: '#0ca678',
+  ruptures: '#212529',
+  meilleures_ventes: '#94d82d',
+  non_compatibles: '#868e96',
+  retours: '#ffa8a8',
+  peinture: '#fcc419',
+  chiffre: '#c5a572',
+  pare_chocs: '#1098ad',
+  acomptes: '#5c3d2e',
+  liste_smain: '#b197fc',
+  homologation: '#1a237e',
+  vente: '#20c997',
+  reglages: '#adb5bd'
+};
+const texteSur = (hex) => {
+  const n = parseInt(hex.slice(1), 16);
+  const l = (0.299 * ((n >> 16) & 255) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255)) / 255;
+  return l > 0.62 ? '#111' : '#fff';
+};
+
 const ONGLETS = [
   { id: 'vente', label: "J'ai vendu un phare" },
   { id: 'a_commander', label: 'À commander' },
@@ -246,7 +276,7 @@ function Coque() {
         <div className="collant">
           <nav className="onglets" role="tablist" aria-label="Onglets">
             {onglets.map((o) => (
-              <button key={o.id} type="button" role="tab" className={['onglet', o.vedette ? 'onglet-vedette' : '', o.classe || ''].filter(Boolean).join(' ')} aria-selected={actif === o.id} onClick={() => { setOnglet(o.id); window.scrollTo(0, 0); }}>
+              <button key={o.id} type="button" role="tab" className={['onglet', o.vedette ? 'onglet-vedette' : '', !o.vedette && COULEURS[o.id] ? 'onglet-couleur' : o.classe || ''].filter(Boolean).join(' ')} style={!o.vedette && COULEURS[o.id] ? { '--c': COULEURS[o.id], '--t': texteSur(COULEURS[o.id]) } : undefined} aria-selected={actif === o.id} onClick={() => { setOnglet(o.id); window.scrollTo(0, 0); }}>
                 {o.label}
                 {compte[o.id] > 0 && <span className="n">{compte[o.id]}</span>}
               </button>

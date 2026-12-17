@@ -459,3 +459,8 @@ body:has(.visionneuse, .etq-plein) .fleches-page { display: none; }
 .commande2-info { display: flex; gap: 8px; align-items: center; margin-top: 4px; font-size: 13px; }
 .commande2-ok { color: #156b2c; font-weight: 700; }
 .commande2-afaire { color: var(--rouge-fonce); font-weight: 600; }
+
+/* Une couleur par onglet (couleur dans --c, texte dans --t) ; l'onglet ouvert est entouré de noir */
+.onglet.onglet-couleur { background: var(--c); border-color: var(--c); color: var(--t); font-weight: 700; }
+.onglet.onglet-couleur .n { background: rgba(255, 255, 255, 0.28); color: inherit; }
+.onglet.onglet-couleur[aria-selected='true'] { background: var(--c); border-color: #111; color: var(--t); box-shadow: 0 0 0 3px #111; }
