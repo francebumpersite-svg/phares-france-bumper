@@ -580,7 +580,8 @@ function ListesEnvoyees({ listes, d, voitPrix, onFermer, onChange, onOuvrir, onS
   const prixTexte = (t) => `${nb(t.yuan, Number.isInteger(t.yuan) ? 0 : 2)} ¥ · ${nb(t.eur, 2)} €`;
 
   const l = ouverte ? listes.find((x) => x.id === ouverte) : null;
-  const patron = role === 'admin' && !!d.profil?.est_patron;
+  // Acomptes : le patron et Moussa (rôle chine)
+  const patron = (role === 'admin' && !!d.profil?.est_patron) || role === 'chine';
   const [acomptes, setAcomptes] = useState(null); // commandes (onglet Acomptes) reliées à la liste ouverte
   const [paiements, setPaiements] = useState({}); // liste_id → { total_rmb, total_eur, paye_rmb, paye_eur, versements }
   useEffect(() => {

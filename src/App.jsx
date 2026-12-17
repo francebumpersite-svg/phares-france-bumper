@@ -90,8 +90,8 @@ function Coque() {
     if (patron) ajouter({ id: 'chiffre', label: "Chiffre d'affaires" });
     // Commande pare-chocs (Chine) : administrateurs et Moussa
     if (role === 'admin' || role === 'chine') ajouter({ id: 'pare_chocs', label: 'Commande pare-chocs' });
-    // Acomptes fournisseurs : seulement le patron
-    if (patron) ajouter({ id: 'acomptes', label: 'Acomptes' });
+    // Acomptes fournisseurs : le patron et Moussa (rôle chine)
+    if (patron || role === 'chine') ajouter({ id: 'acomptes', label: 'Acomptes' });
     // Homologation phares : pour tout le monde (aussi Moussa)
     if (base.length) ajouter({ id: 'homologation', label: 'Homologation phares' });
     // Étiquettes de phares : administrateur, vendeurs, lecture seule (pas le collègue en Chine)
@@ -277,7 +277,7 @@ function Coque() {
       {actif === 'ruptures' && <Ruptures />}
       {actif === 'meilleures_ventes' && <MeilleuresVentes />}
       {actif === 'retours' && <Retours />}
-      {actif === 'acomptes' && patron && <Acomptes />}
+      {actif === 'acomptes' && (patron || role === 'chine') && <Acomptes />}
       {actif === 'enlevements' && ['admin', 'vendeur', 'lecteur'].includes(role) && <Enlevements />}
       {actif === 'pare_chocs' && (role === 'admin' || role === 'chine') && <PareChocs />}
       {actif === 'homologation' && <Homologation />}

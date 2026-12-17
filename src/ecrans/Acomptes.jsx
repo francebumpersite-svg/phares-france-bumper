@@ -1,4 +1,4 @@
-// Onglet Acomptes (patron) : pour chaque commande fournisseur, les acomptes versés (date, ¥, €),
+// Onglet Acomptes (patron et Moussa) : pour chaque commande fournisseur, les acomptes versés (date, ¥, €),
 // le total payé et le reste à payer jusqu'au solde.
 import { useEffect, useMemo, useState } from 'react';
 import { useDonnees } from '../lib/donnees.jsx';
