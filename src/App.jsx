@@ -16,6 +16,7 @@ import Acomptes from './ecrans/Acomptes.jsx';
 import PareChocs from './ecrans/PareChocs.jsx';
 import Enlevements from './ecrans/Enlevements.jsx';
 import Transport from './ecrans/Transport.jsx';
+import ListeSmain from './ecrans/ListeSmain.jsx';
 import VenteVendeur from './ecrans/VenteVendeur.jsx';
 import Reglages from './ecrans/Reglages.jsx';
 import Homologation from './ecrans/Homologation.jsx';
@@ -95,6 +96,8 @@ function Coque() {
     if (patron || role === 'chine') ajouter({ id: 'acomptes', label: 'Acomptes' });
     // Transport (prix, poids, volume, transporteur, RIB, suivi, photos, versements) : le patron et Moussa
     if (patron || role === 'chine') ajouter({ id: 'transport', label: 'Transport', classe: 'onglet-rose' });
+    // Liste Smain : phares avant / feux arrière pris par Smain (le patron et Moussa)
+    if (patron || role === 'chine') ajouter({ id: 'liste_smain', label: 'Liste Smain' });
     // Homologation phares : pour tout le monde (aussi Moussa)
     if (base.length) ajouter({ id: 'homologation', label: 'Homologation phares' });
     // Étiquettes de phares : administrateur, vendeurs, lecture seule (pas le collègue en Chine)
@@ -282,6 +285,7 @@ function Coque() {
       {actif === 'retours' && <Retours />}
       {actif === 'acomptes' && (patron || role === 'chine') && <Acomptes />}
       {actif === 'transport' && (patron || role === 'chine') && <Transport />}
+      {actif === 'liste_smain' && (patron || role === 'chine') && <ListeSmain />}
       {actif === 'enlevements' && ['admin', 'vendeur', 'lecteur'].includes(role) && <Enlevements />}
       {actif === 'pare_chocs' && (role === 'admin' || role === 'chine') && <PareChocs />}
       {actif === 'homologation' && <Homologation />}
