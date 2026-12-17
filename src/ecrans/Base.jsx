@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { srcPhoto, useDonnees } from '../lib/donnees.jsx';
 import { supabase } from '../lib/supabase.js';
 import { libelleCote, margeMarche, niveauMarge, nombre, normaliser, qte, refListe } from '../lib/outils.js';
-import { FicheCommande } from './Acomptes.jsx';
+import { DeuxMontants, FicheCommande } from './Acomptes.jsx';
 import Corbeille from '../composants/Corbeille.jsx';
 import { BarreFiltres, Champ, Feuille, Interrupteur, Segments, Vide, Vignette, useFiltres } from '../composants/ui.jsx';
 import FichePhare, { CartePhare } from './FichePhare.jsx';
@@ -599,7 +599,15 @@ function ListesEnvoyees({ listes: toutes, d, voitPrix, onFermer, onChange, onOuv
   const parId = useMemo(() => Object.fromEntries(d.phares.map((p) => [p.id, p])), [d.phares]);
   const nomEquipe = useMemo(() => Object.fromEntries((d.equipe || []).map((e) => [e.id, e.nom])), [d.equipe]);
   const nbPhares = (l) => (l.phares || []).reduce((n, x) => n + (Number(x.qte) || 0), 0);
-  const total = (l) => totalPrix((l.phares || []).map((x) => ({ id: x.id, quantite: x.qte })), d.prive);
+  // Prix d'un phare dans une liste : le prix mis à la main dans cette liste, sinon le prix de la base
+  const prixListe = (x) =>
+    x.prix_rmb != null || x.prix_eur != null ? { prix_achat_rmb: x.prix_rmb ?? null, prix_achat: x.prix_eur ?? null, propre: true } : d.prive?.[x.id] || null;
+  const total = (l) =>
+    totalPrix(
+      (l.phares || []).map((x, i) => ({ id: `${x.id}#${i}`, quantite: x.qte })),
+      Object.fromEntries((l.phares || []).map((x, i) => [`${x.id}#${i}`, prixListe(x)]))
+    );
+  const [prixEdite, setPrixEdite] = useState(null); // index du phare dont on change le prix dans la liste ouverte
   const nb = (n, dec) => new Intl.NumberFormat('fr-FR', { minimumFractionDigits: dec, maximumFractionDigits: dec }).format(n);
   const prixTexte = (t) => `${nb(t.yuan, Number.isInteger(t.yuan) ? 0 : 2)} ¥ · ${nb(t.eur, 2)} €`;
 
@@ -616,6 +624,7 @@ function ListesEnvoyees({ listes: toutes, d, voitPrix, onFermer, onChange, onOuv
   const [edition, setEdition] = useState(false);
   useEffect(() => {
     setEdition(false);
+    setPrixEdite(null);
     setAcomptes(null);
     if (!patron || !ouverte) return;
     supabase
@@ -677,6 +686,36 @@ function ListesEnvoyees({ listes: toutes, d, voitPrix, onFermer, onChange, onOuv
       await mettreALaCorbeille([l.id]);
       setOuverte(null);
     }
+    // Prix changé à la main pour un phare de la liste (et, pour le patron, aussi dans la fiche du phare)
+    async function enregistrerPrix(i, rmb, eur, aussiBase) {
+      const n = (v) => (v === '' || v == null || Number.isNaN(Number(String(v).replace(',', '.'))) ? null : Math.round(Number(String(v).replace(',', '.')) * 100) / 100);
+      const phares = (l.phares || []).map((x, j) => (j === i ? { ...x, prix_rmb: n(rmb), prix_eur: n(eur) } : x));
+      const { error } = await supabase.from('listes_commande').update({ phares }).eq('id', l.id);
+      if (error) return window.alert(`Prix non enregistré : ${error.message}`);
+      onChange(toutes.map((x) => (x.id === l.id ? { ...x, phares } : x)));
+      const x = phares[i];
+      if (aussiBase && parId[x.id]) {
+        try {
+          await d.enregistrerPhare(parId[x.id], { ...(d.prive?.[x.id] || {}), prix_achat_rmb: x.prix_rmb, prix_achat: x.prix_eur });
+        } catch (e) {
+          window.alert(`Prix gardé dans la liste, mais pas dans la fiche du phare : ${e.message || e}`);
+        }
+      }
+      setPrixEdite(null);
+    }
+    const tl = voitPrix ? total(l) : null;
+    const acompteUnique = acomptes && acomptes.length === 1 ? acomptes[0] : null;
+    const ecartAcompte = acompteUnique && paiements[l.id] && tl && Math.abs((Number(paiements[l.id].total_rmb) || 0) - tl.yuan) > 0.5;
+    async function majTotalAcompte() {
+      if (!window.confirm(`Mettre le total de la commande ${acompteUnique.fournisseur_nom} à ${yuanTexte(tl.yuan)} · ${fmtN(tl.eur)} € (total de la liste) ? Les versements ne changent pas.`)) return;
+      const { error } = await supabase
+        .from('commandes_fournisseur')
+        .update({ total_rmb: Math.round(tl.yuan * 100) / 100, total_eur: Math.round(tl.eur * 100) / 100 })
+        .eq('id', acompteUnique.id);
+      if (error) return window.alert(`Total de l’acompte non mis à jour : ${error.message}`);
+      const { data } = await supabase.rpc('acomptes_listes');
+      setPaiements(Object.fromEntries((data || []).map((x) => [x.liste_id, x])));
+    }
 
     return (
       <Feuille
@@ -708,7 +747,12 @@ function ListesEnvoyees({ listes: toutes, d, voitPrix, onFermer, onChange, onOuv
             ✏️ Modifier la liste (phares, quantités, réf.)
           </button>
         )}
-        {voitPrix && <BlocCommande t={total(l)} nbTotal={nbPhares(l)} a={paiements[l.id]} />}
+        {voitPrix && <BlocCommande t={tl} nbTotal={nbPhares(l)} a={paiements[l.id]} />}
+        {voitPrix && ecartAcompte && (
+          <button type="button" className="btn btn-noir btn-plein" style={{ marginBottom: 8 }} onClick={majTotalAcompte}>
+            🔄 Mettre le total de l’acompte au total de la liste ({yuanTexte(tl.yuan)})
+          </button>
+        )}
         {patron && acomptes && (
           <div className="bloc" style={{ margin: '8px 0' }}>
             {acomptes.length ? (
@@ -739,7 +783,8 @@ function ListesEnvoyees({ listes: toutes, d, voitPrix, onFermer, onChange, onOuv
           {items.map((x, i) => {
             const p = parId[x.id];
             return (
-              <button type="button" className="carte" key={`${x.id}-${i}`} onClick={() => p && onOuvrir(p)} style={{ textAlign: 'left', width: '100%' }} disabled={!p}>
+              <div key={`${x.id}-${i}`} style={{ display: 'contents' }}>
+              <button type="button" className="carte" onClick={() => p && onOuvrir(p)} style={{ textAlign: 'left', width: '100%' }} disabled={!p}>
                 <Vignette chemin={p?.photos?.[0] || p?.photos_fiche?.[0] || x.photo} taille={64} />
                 <div className="corps">
                   <div className="titre">
@@ -751,8 +796,23 @@ function ListesEnvoyees({ listes: toutes, d, voitPrix, onFermer, onChange, onOuv
                     <span className="pastille" style={{ background: 'var(--noir)', color: '#fff', fontSize: 14 }}>Qté {x.qte}</span>
                     {!p ? <span className="pastille">Supprimé de la base</span> : p.en_commande ? <span className="pastille">Dans Commande phare</span> : <span className="pastille">Plus dans Commande phare</span>}
                   </div>
+                  {voitPrix && <LignePrix pv={prixListe(x)} q={Number(x.qte) || 0} />}
                 </div>
               </button>
+              {voitPrix && (prixEdite === i ? (
+                <EditeurPrix
+                  pv={prixListe(x)}
+                  patron={role === 'admin'}
+                  enBase={!!p}
+                  onAnnuler={() => setPrixEdite(null)}
+                  onEnregistrer={(rmb, eur, aussiBase) => enregistrerPrix(i, rmb, eur, aussiBase)}
+                />
+              ) : (
+                <button type="button" className="lien-btn" style={{ textAlign: 'right', marginTop: -4 }} onClick={() => setPrixEdite(i)}>
+                  ✏️ Changer le prix
+                </button>
+              ))}
+              </div>
             );
           })}
         </div>
@@ -1683,4 +1743,77 @@ export async function envoyerPret(pret) {
     window.prompt('Copie cette liste :', pret.texte);
   }
   return true;
+}
+
+// Prix d'un phare dans une liste envoyée : unité, sous-total, ou « pas de prix »
+function LignePrix({ pv, q }) {
+  const rmb = pv?.prix_achat_rmb != null ? Number(pv.prix_achat_rmb) : null;
+  const eur = pv?.prix_achat != null ? Number(pv.prix_achat) : null;
+  if (rmb == null && eur == null)
+    return (
+      <div style={{ marginTop: 4 }}>
+        <span className="pastille" style={{ background: '#fff3bf', color: '#7a5d00', fontWeight: 700 }}>
+          {pv?.prix_achat_variantes ? `Plusieurs prix : ${pv.prix_achat_variantes}` : 'Pas de prix'}
+        </span>
+      </div>
+    );
+  const unite = [rmb != null ? yuanTexte(rmb) : null, eur != null ? `${fmtN(eur)} €` : null].filter(Boolean).join(' · ');
+  const sous = [rmb != null ? yuanTexte(rmb * q) : null, eur != null ? `${fmtN(eur * q)} €` : null].filter(Boolean).join(' · ');
+  return (
+    <div style={{ fontSize: 13, marginTop: 4 }}>
+      <div>
+        Prix : <strong>{unite}</strong>
+        {pv?.propre ? <span style={{ color: 'var(--texte-2)' }}> (prix de cette liste)</span> : null}
+      </div>
+      {q > 1 && (
+        <div>
+          × {q} = <strong>{sous}</strong>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function EditeurPrix({ pv, patron, enBase, onAnnuler, onEnregistrer }) {
+  const [rmb, setRmb] = useState(pv?.prix_achat_rmb != null ? String(pv.prix_achat_rmb) : '');
+  const [eur, setEur] = useState(pv?.prix_achat != null ? String(pv.prix_achat) : '');
+  const [aussiBase, setAussiBase] = useState(patron && enBase);
+  const [occupe, setOccupe] = useState(false);
+  return (
+    <div className="bloc" style={{ margin: '0 0 8px', borderColor: 'var(--rouge, #c92a2a)' }}>
+      <DeuxMontants
+        rmb={rmb}
+        eur={eur}
+        labelRmb="Prix à l’unité en ¥"
+        labelEur="Prix à l’unité en €"
+        onChange={(r, e) => {
+          setRmb(r);
+          setEur(e);
+        }}
+      />
+      {patron && enBase && (
+        <label style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 14, margin: '6px 0' }}>
+          <input type="checkbox" checked={aussiBase} onChange={(e) => setAussiBase(e.target.checked)} style={{ width: 20, height: 20 }} />
+          Mettre aussi ce prix dans la fiche du phare (base)
+        </label>
+      )}
+      <div className="deux">
+        <button type="button" className="btn" onClick={onAnnuler}>
+          Annuler
+        </button>
+        <button
+          type="button"
+          className="btn btn-rouge"
+          disabled={occupe}
+          onClick={async () => {
+            setOccupe(true);
+            await onEnregistrer(rmb, eur, aussiBase);
+            setOccupe(false);
+          }}
+        >
+          {occupe ? '…' : 'Enregistrer le prix'}
+        </button>
+      </div>
+    </div>
+  );
 }
