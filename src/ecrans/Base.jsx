@@ -3,6 +3,7 @@ import { srcPhoto, useDonnees } from '../lib/donnees.jsx';
 import { supabase } from '../lib/supabase.js';
 import { libelleCote, margeMarche, niveauMarge, nombre, normaliser, qte, refListe } from '../lib/outils.js';
 import { FicheCommande } from './Acomptes.jsx';
+import Corbeille from '../composants/Corbeille.jsx';
 import { BarreFiltres, Champ, Feuille, Interrupteur, Segments, Vide, Vignette, useFiltres } from '../composants/ui.jsx';
 import FichePhare, { CartePhare } from './FichePhare.jsx';
 
@@ -166,7 +167,7 @@ export default function Base({ mode }) {
                 setHistorique(true);
               }}
             >
-              🗂️ Listes envoyées{listes ? ` (${listes.length})` : ''}
+              🗂️ Listes envoyées{listes ? ` (${listes.filter((x) => !x.supprimee_le).length})` : ''}
             </button>
           )}
           {phares.length > 0 && voitPrix && (
@@ -569,8 +570,31 @@ function BlocCommande({ t, nbTotal, a }) {
   );
 }
 
-function ListesEnvoyees({ listes, d, voitPrix, onFermer, onChange, onOuvrir, onSelectionner }) {
+function ListesEnvoyees({ listes: toutes, d, voitPrix, onFermer, onChange, onOuvrir, onSelectionner }) {
   const [ouverte, setOuverte] = useState(null);
+  // Corbeille : les listes supprimées sont gardées et peuvent être remises
+  const listes = useMemo(() => toutes.filter((x) => !x.supprimee_le), [toutes]);
+  const corbeille = useMemo(() => toutes.filter((x) => x.supprimee_le).sort((a, b) => b.supprimee_le.localeCompare(a.supprimee_le)), [toutes]);
+  const [voirCorbeille, setVoirCorbeille] = useState(false);
+  const [choix, setChoix] = useState(null); // null = pas en mode sélection, sinon Set des listes cochées
+  const peutSupprimer = ['admin', 'chine'].includes(d.profil?.role);
+  async function mettreALaCorbeille(ids) {
+    const maj = { supprimee_le: new Date().toISOString(), supprimee_par: d.profil?.id || null };
+    const { error } = await supabase.from('listes_commande').update(maj).in('id', ids);
+    if (error) return window.alert(`Suppression impossible : ${error.message}`);
+    onChange(toutes.map((x) => (ids.includes(x.id) ? { ...x, ...maj } : x)));
+  }
+  async function remettre(x) {
+    const { error } = await supabase.from('listes_commande').update({ supprimee_le: null, supprimee_par: null }).eq('id', x.id);
+    if (error) return window.alert(`Impossible de remettre la liste : ${error.message}`);
+    onChange(toutes.map((y) => (y.id === x.id ? { ...y, supprimee_le: null, supprimee_par: null } : y)));
+  }
+  async function effacer(x) {
+    if (!window.confirm(`Effacer pour de bon la liste ${x.numero ? `Réf. ${refListe(x.numero)}` : ''} ? Elle ne pourra plus être remise.`)) return;
+    const { error } = await supabase.from('listes_commande').delete().eq('id', x.id);
+    if (error) return window.alert(`Effacement impossible : ${error.message}`);
+    onChange(toutes.filter((y) => y.id !== x.id));
+  }
   const role = d.profil?.role;
   const parId = useMemo(() => Object.fromEntries(d.phares.map((p) => [p.id, p])), [d.phares]);
   const nomEquipe = useMemo(() => Object.fromEntries((d.equipe || []).map((e) => [e.id, e.nom])), [d.equipe]);
@@ -622,7 +646,7 @@ function ListesEnvoyees({ listes, d, voitPrix, onFermer, onChange, onOuvrir, onS
         d={d}
         onFermer={() => setEdition(false)}
         onEnregistre={(maj) => {
-          onChange(listes.map((x) => (x.id === l.id ? { ...x, ...maj } : x)));
+          onChange(toutes.map((x) => (x.id === l.id ? { ...x, ...maj } : x)));
           setEdition(false);
         }}
       />
@@ -639,7 +663,7 @@ function ListesEnvoyees({ listes, d, voitPrix, onFermer, onChange, onOuvrir, onS
       const v = nom.trim() || null;
       if (v === (l.nom || null)) return;
       const { error } = await supabase.from('listes_commande').update({ nom: v }).eq('id', l.id);
-      if (!error) onChange(listes.map((x) => (x.id === l.id ? { ...x, nom: v } : x)));
+      if (!error) onChange(toutes.map((x) => (x.id === l.id ? { ...x, nom: v } : x)));
     }
     async function remettre() {
       if (!window.confirm(`Remettre ${aRemettre.length} phare${aRemettre.length > 1 ? 's' : ''} dans Commande phare, avec les quantités de cette liste ?`)) return;
@@ -649,10 +673,8 @@ function ListesEnvoyees({ listes, d, voitPrix, onFermer, onChange, onOuvrir, onS
       onSelectionner(items.map((x) => x.id));
     }
     async function supprimer() {
-      if (!window.confirm('Supprimer cette liste de l’historique ? Les phares ne sont pas touchés.')) return;
-      const { error } = await supabase.from('listes_commande').delete().eq('id', l.id);
-      if (error) return window.alert(`Suppression impossible : ${error.message}`);
-      onChange(listes.filter((x) => x.id !== l.id));
+      if (!window.confirm('Mettre cette liste à la corbeille ? Tu pourras la remettre si c’est une erreur.')) return;
+      await mettreALaCorbeille([l.id]);
       setOuverte(null);
     }
 
@@ -734,12 +756,26 @@ function ListesEnvoyees({ listes, d, voitPrix, onFermer, onChange, onOuvrir, onS
             );
           })}
         </div>
-        {peutModifier && (
+        {(peutModifier || peutSupprimer) && (
           <button type="button" className="btn btn-plein" style={{ marginTop: 12 }} onClick={supprimer}>
-            Supprimer cette liste de l’historique
+            🗑️ Supprimer cette liste (corbeille)
           </button>
         )}
       </Feuille>
+    );
+  }
+
+  if (voirCorbeille) {
+    return (
+      <Corbeille
+        items={corbeille}
+        titre={(x) => `${x.numero ? `Réf. ${refListe(x.numero)} · ` : ''}${x.nom || `Liste du ${dateListe(x)}`}`}
+        details={(x) => `${x.type === 'pdf' ? 'PDF' : 'Liste'} du ${dateListe(x)} · ${nbPhares(x)} phare${nbPhares(x) > 1 ? 's' : ''} (${(x.phares || []).length} modèle${(x.phares || []).length > 1 ? 's' : ''})`}
+        nomPar={(id) => nomEquipe[id]}
+        onRemettre={remettre}
+        onEffacer={d.profil?.role === 'admin' && d.profil?.est_patron ? effacer : null}
+        onFermer={() => setVoirCorbeille(false)}
+      />
     );
   }
 
@@ -748,10 +784,59 @@ function ListesEnvoyees({ listes, d, voitPrix, onFermer, onChange, onOuvrir, onS
       <div className="aide" style={{ marginTop: 0 }}>
         Chaque liste envoyée (WhatsApp, WeChat, PDF…) est gardée ici avec ses phares et ses quantités. Touche une liste pour retrouver ses phares.
       </div>
+      {peutSupprimer && (
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', margin: '8px 0' }}>
+          {!choix ? (
+            listes.length > 0 && (
+              <button type="button" className="btn" style={{ height: 38, fontSize: 13 }} onClick={() => setChoix(new Set())}>
+                ☑️ Sélectionner pour supprimer
+              </button>
+            )
+          ) : (
+            <>
+              <button
+                type="button"
+                className="btn btn-danger"
+                style={{ height: 38, fontSize: 13 }}
+                disabled={!choix.size}
+                onClick={async () => {
+                  if (!window.confirm(`Mettre ${choix.size} liste${choix.size > 1 ? 's' : ''} à la corbeille ? Tu pourras les remettre.`)) return;
+                  await mettreALaCorbeille([...choix]);
+                  setChoix(null);
+                }}
+              >
+                🗑️ Supprimer ({choix.size})
+              </button>
+              <button type="button" className="btn" style={{ height: 38, fontSize: 13 }} onClick={() => setChoix(null)}>
+                Annuler
+              </button>
+            </>
+          )}
+          <button type="button" className="btn" style={{ height: 38, fontSize: 13, marginLeft: 'auto' }} onClick={() => setVoirCorbeille(true)}>
+            🗑️ Corbeille ({corbeille.length})
+          </button>
+        </div>
+      )}
       {!listes.length && <Vide titre="Aucune liste envoyée" texte="La prochaine liste que tu envoies depuis Commande phare apparaîtra ici." />}
       <div className="liste">
         {listes.map((x) => (
-          <button type="button" className="carte" key={x.id} onClick={() => setOuverte(x.id)} style={{ textAlign: 'left', width: '100%' }}>
+          <button
+            type="button"
+            className="carte"
+            key={x.id}
+            onClick={() =>
+              choix
+                ? setChoix((c) => {
+                    const n = new Set(c);
+                    if (n.has(x.id)) n.delete(x.id);
+                    else n.add(x.id);
+                    return n;
+                  })
+                : setOuverte(x.id)
+            }
+            style={{ textAlign: 'left', width: '100%', outline: choix?.has(x.id) ? '3px solid #e03131' : 'none' }}
+          >
+            {choix && <input type="checkbox" readOnly checked={choix.has(x.id)} style={{ width: 22, height: 22, marginRight: 8, flex: 'none' }} aria-label="Cocher cette liste" />}
             <div className="corps">
               <div className="titre">
                 {x.numero ? `Réf. ${refListe(x.numero)} · ` : ''}

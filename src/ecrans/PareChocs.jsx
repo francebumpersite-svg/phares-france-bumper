@@ -31,6 +31,7 @@ import {
 import { Champ, Feuille, Interrupteur, Segments, Vide } from '../composants/ui.jsx';
 import { DeuxMontants, FicheCommande } from './Acomptes.jsx';
 import { envoyerPret } from './Base.jsx';
+import Corbeille from '../composants/Corbeille.jsx';
 
 const n2 = (v) => (v === '' || v == null || Number.isNaN(Number(String(v).replace(',', '.'))) ? null : Math.round(Number(String(v).replace(',', '.')) * 100) / 100);
 const PUCE = {
@@ -355,7 +356,7 @@ export default function PareChocs() {
               setHistorique(true);
             }}
           >
-            🗂️ Listes envoyées ({listes.length})
+            🗂️ Listes envoyées ({listes.filter((x) => !x.supprimee_le).length})
           </button>
         </div>
 
@@ -877,8 +878,13 @@ function FicheLigne({ l, onFermer, onEnregistre }) {
 }
 
 // Historique des listes de pare-chocs envoyées
-function ListesPareChocs({ listes, patron, d, onChange, onFermer, onRemettre }) {
+function ListesPareChocs({ listes: toutes, patron, d, onChange, onFermer, onRemettre }) {
   const [ouverte, setOuverte] = useState(null);
+  // Corbeille : les listes supprimées sont gardées et peuvent être remises
+  const listes = toutes.filter((x) => !x.supprimee_le);
+  const corbeille = toutes.filter((x) => x.supprimee_le).sort((a, b) => b.supprimee_le.localeCompare(a.supprimee_le));
+  const [voirCorbeille, setVoirCorbeille] = useState(false);
+  const nomEquipe = Object.fromEntries((d.equipe || []).map((e) => [e.id, e.nom]));
   const [creer, setCreer] = useState(false);
   const [acomptes, setAcomptes] = useState(null);
   const l = ouverte && listes.find((x) => x.id === ouverte);
@@ -968,21 +974,54 @@ function ListesPareChocs({ listes, patron, d, onChange, onFermer, onRemettre }) 
           className="btn btn-danger btn-plein"
           style={{ marginTop: 12 }}
           onClick={async () => {
-            if (!window.confirm('Supprimer cette liste de l’historique ?')) return;
-            const { error } = await supabase.from('listes_commande').delete().eq('id', l.id);
+            if (!window.confirm('Mettre cette liste à la corbeille ? Tu pourras la remettre si c’est une erreur.')) return;
+            const maj = { supprimee_le: new Date().toISOString(), supprimee_par: d.profil?.id || null };
+            const { error } = await supabase.from('listes_commande').update(maj).eq('id', l.id);
             if (error) return window.alert(`Suppression impossible : ${error.message}`);
-            onChange(listes.filter((x) => x.id !== l.id));
+            onChange(toutes.map((x) => (x.id === l.id ? { ...x, ...maj } : x)));
             setOuverte(null);
           }}
         >
-          Supprimer cette liste de l’historique
+          🗑️ Supprimer cette liste (corbeille)
         </button>
       </Feuille>
     );
   }
 
+  if (voirCorbeille) {
+    return (
+      <Corbeille
+        items={corbeille}
+        titre={(x) => `Réf. ${refListe(x.numero)}${x.nom ? ` · ${x.nom}` : ''}`}
+        details={(x) => `${x.type === 'pdf' ? 'PDF' : 'Liste'} · ${dateListe(x)} · ${nb(x)} pare-choc${nb(x) > 1 ? 's' : ''}`}
+        nomPar={(id) => nomEquipe[id]}
+        onRemettre={async (x) => {
+          const { error } = await supabase.from('listes_commande').update({ supprimee_le: null, supprimee_par: null }).eq('id', x.id);
+          if (error) return window.alert(`Impossible de remettre la liste : ${error.message}`);
+          onChange(toutes.map((y) => (y.id === x.id ? { ...y, supprimee_le: null, supprimee_par: null } : y)));
+        }}
+        onEffacer={
+          patron
+            ? async (x) => {
+                if (!window.confirm(`Effacer pour de bon la liste Réf. ${refListe(x.numero)} ? Elle ne pourra plus être remise.`)) return;
+                const { error } = await supabase.from('listes_commande').delete().eq('id', x.id);
+                if (error) return window.alert(`Effacement impossible : ${error.message}`);
+                onChange(toutes.filter((y) => y.id !== x.id));
+              }
+            : null
+        }
+        onFermer={() => setVoirCorbeille(false)}
+      />
+    );
+  }
+
   return (
     <Feuille titre="Listes de pare-chocs envoyées" onFermer={onFermer}>
+      <div style={{ display: 'flex', justifyContent: 'flex-end', margin: '0 0 8px' }}>
+        <button type="button" className="btn" style={{ height: 38, fontSize: 13 }} onClick={() => setVoirCorbeille(true)}>
+          🗑️ Corbeille ({corbeille.length})
+        </button>
+      </div>
       {!listes.length && <Vide titre="Aucune liste envoyée" texte="La prochaine liste de pare-chocs envoyée apparaîtra ici avec sa référence." />}
       <div className="liste">
         {listes.map((x) => (

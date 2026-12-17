@@ -7,6 +7,7 @@ import { changesEnCache, notreTaux, tauxEnCache } from '../lib/taux.js';
 import { Champ, Feuille, PhotoGrande, Segments, Vide } from '../composants/ui.jsx';
 import { compresserPhoto, normaliser, uid } from '../lib/outils.js';
 import { imagePourLecture, lireExcel, pagesPdf, rogner } from '../lib/smainFichier.js';
+import Corbeille from '../composants/Corbeille.jsx';
 
 const n2 = (v) => (v === '' || v == null || Number.isNaN(Number(String(v).replace(',', '.').replace(/\s/g, ''))) ? null : Math.round(Number(String(v).replace(',', '.').replace(/\s/g, '')) * 100) / 100);
 const fmt = (v, dec = 2) => new Intl.NumberFormat('fr-FR', { minimumFractionDigits: dec, maximumFractionDigits: dec }).format(v || 0);
@@ -89,12 +90,16 @@ export default function ListeSmain() {
   const [recherche, setRecherche] = useState('');
   const [ouverte, setOuverte] = useState(null);
   const [nouvelle, setNouvelle] = useState(false);
+  // Corbeille : listes supprimées, qu'on peut remettre
+  const [corbeille, setCorbeille] = useState([]);
+  const [voirCorbeille, setVoirCorbeille] = useState(false);
 
   async function charger() {
     const { data, error } = await supabase.from('listes_smain').select('*').order('date', { ascending: false }).order('cree_le', { ascending: false });
     if (error) return setErreur(error.message);
     setErreur('');
-    setListes(data || []);
+    setListes((data || []).filter((x) => !x.supprimee_le));
+    setCorbeille((data || []).filter((x) => x.supprimee_le).sort((a, b) => b.supprimee_le.localeCompare(a.supprimee_le)));
   }
   useEffect(() => {
     charger();
@@ -139,6 +144,24 @@ export default function ListeSmain() {
       </div>
       <main>
         {erreur && <div className="bandeau erreur">Chargement impossible : {erreur}</div>}
+        <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 8 }}>
+          <button type="button" className="btn" style={{ height: 36, fontSize: 13 }} onClick={() => setVoirCorbeille(true)}>
+            🗑️ Corbeille ({corbeille.length})
+          </button>
+        </div>
+        {voirCorbeille && (
+          <Corbeille
+            items={corbeille}
+            titre={(x) => `Liste du ${dateFr(x.date)}${x.titre ? ` · ${x.titre}` : ''}`}
+            details={(x) => `${(x.lignes || []).length} ligne${(x.lignes || []).length > 1 ? 's' : ''}`}
+            onRemettre={async (x) => {
+              const { error } = await supabase.from('listes_smain').update({ supprimee_le: null, supprimee_par: null }).eq('id', x.id);
+              if (error) return window.alert(`Impossible de remettre la liste : ${error.message}`);
+              charger();
+            }}
+            onFermer={() => setVoirCorbeille(false)}
+          />
+        )}
         {listes && listes.length > 0 && (
           <div className="bloc" style={{ marginBottom: 10 }}>
             <div className="lab">
@@ -645,8 +668,12 @@ function DetailListe({ l, onFermer, onChange }) {
     }
   }
   async function supprimer() {
-    if (!window.confirm(`Supprimer la liste du ${dateFr(l.date)} (${(l.lignes || []).length} lignes) ?`)) return;
-    const { error } = await supabase.from('listes_smain').delete().eq('id', l.id);
+    if (!window.confirm(`Mettre la liste du ${dateFr(l.date)} (${(l.lignes || []).length} lignes) à la corbeille ? Tu pourras la remettre si c’est une erreur.`)) return;
+    const { data: s } = await supabase.auth.getSession();
+    const { error } = await supabase
+      .from('listes_smain')
+      .update({ supprimee_le: new Date().toISOString(), supprimee_par: s?.session?.user?.id || null })
+      .eq('id', l.id);
     if (error) return window.alert(`Suppression impossible : ${error.message}`);
     onFermer();
     onChange();

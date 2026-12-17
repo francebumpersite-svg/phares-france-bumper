@@ -284,6 +284,7 @@ function FicheTransport({ t, transporteurs, onFermer, onEnregistre }) {
     supabase
       .from('listes_commande')
       .select('id, numero, nom, cree_le, phares, categorie')
+      .is('supprimee_le', null)
       .order('numero', { ascending: false })
       .limit(200)
       .then(({ data }) => data && setListes(data));
