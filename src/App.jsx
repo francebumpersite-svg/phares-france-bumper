@@ -94,7 +94,7 @@ function Coque() {
     // Acomptes fournisseurs : le patron et Moussa (rôle chine)
     if (patron || role === 'chine') ajouter({ id: 'acomptes', label: 'Acomptes' });
     // Transport (prix, poids, volume, transporteur, RIB, suivi, photos, versements) : le patron et Moussa
-    if (patron || role === 'chine') ajouter({ id: 'transport', label: 'Transport' });
+    if (patron || role === 'chine') ajouter({ id: 'transport', label: 'Transport', classe: 'onglet-rose' });
     // Homologation phares : pour tout le monde (aussi Moussa)
     if (base.length) ajouter({ id: 'homologation', label: 'Homologation phares' });
     // Étiquettes de phares : administrateur, vendeurs, lecture seule (pas le collègue en Chine)
