@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { tauxEurCny, dateTaux, chargerChanges, notreTaux } from '../lib/taux.js';
 import { useDonnees, srcPhoto } from '../lib/donnees.jsx';
 import { STATUTS_PHARE, euro, yuan, margeMarche, niveauMarge, qte, libelleCote, lienGoogle, nombre, nomPays } from '../lib/outils.js';
-import { BoutonPhoto, ChoixShopify, Champ, Feuille, Icone, LienRef, PhotoGrande, Segments, Vignette } from '../composants/ui.jsx';
+import { BoutonPhoto, ChoixShopify, Champ, ChampRefs, Feuille, Icone, LienRef, PhotoGrande, Segments, Vignette } from '../composants/ui.jsx';
 
 // Infos Shopify d'un produit (somme des variantes)
 export function infosShopify(shopify, comptoir, productId) {
@@ -484,16 +484,7 @@ export default function FichePhare({ phare, initial, onFermer, onEnregistre }) {
       </div>
 
       <div className="bloc">
-        <Champ label="Réf. d'origine (OE)">
-          <div className="avec-bouton">
-            <input value={p.ref_oe || ''} onChange={maj('ref_oe')} style={{ fontFamily: 'var(--mono)' }} />
-            {p.ref_oe && (
-              <a className="petit-bouton neutre" style={{ display: 'inline-flex', alignItems: 'center' }} href={lienGoogle(`${p.ref_oe} phare`)} target="_blank" rel="noreferrer">
-                Google
-              </a>
-            )}
-          </div>
-        </Champ>
+        <ChampRefs label="Réf. d'origine (OE) — une ou plusieurs" valeur={p.ref_oe} onChange={(v) => maj('ref_oe')(v)} lienGoogle={(r) => lienGoogle(`${r} phare`)} />
         {admin && (
         <Champ label="Réf. fournisseur Chine">
           <div className="avec-bouton">

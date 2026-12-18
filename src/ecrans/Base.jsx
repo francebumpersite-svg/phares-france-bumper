@@ -4,7 +4,7 @@ import { supabase } from '../lib/supabase.js';
 import { libelleCote, margeMarche, niveauMarge, nombre, normaliser, qte, refListe } from '../lib/outils.js';
 import { DeuxMontants, FicheCommande } from './Acomptes.jsx';
 import Corbeille from '../composants/Corbeille.jsx';
-import { BarreFiltres, Champ, Feuille, Interrupteur, Segments, Vide, Vignette, useFiltres } from '../composants/ui.jsx';
+import { BarreFiltres, Champ, ChampRefs, Feuille, Interrupteur, Segments, Vide, Vignette, useFiltres } from '../composants/ui.jsx';
 import FichePhare, { CartePhare } from './FichePhare.jsx';
 
 // Range les phares par marque, modèle, années et éclairage, puis le gauche juste avant le droit du même modèle.
@@ -608,6 +608,7 @@ function ListesEnvoyees({ listes: toutes, d, voitPrix, onFermer, onChange, onOuv
       Object.fromEntries((l.phares || []).map((x, i) => [`${x.id}#${i}`, prixListe(x)]))
     );
   const [prixEdite, setPrixEdite] = useState(null); // index du phare dont on change le prix dans la liste ouverte
+  const [refEditee, setRefEditee] = useState(null); // index du phare dont on change les références
   const nb = (n, dec) => new Intl.NumberFormat('fr-FR', { minimumFractionDigits: dec, maximumFractionDigits: dec }).format(n);
   const prixTexte = (t) => `${nb(t.yuan, Number.isInteger(t.yuan) ? 0 : 2)} ¥ · ${nb(t.eur, 2)} €`;
 
@@ -625,6 +626,7 @@ function ListesEnvoyees({ listes: toutes, d, voitPrix, onFermer, onChange, onOuv
   useEffect(() => {
     setEdition(false);
     setPrixEdite(null);
+    setRefEditee(null);
     setAcomptes(null);
     if (!patron || !ouverte) return;
     supabase
@@ -702,6 +704,23 @@ function ListesEnvoyees({ listes: toutes, d, voitPrix, onFermer, onChange, onOuv
         }
       }
       setPrixEdite(null);
+    }
+    // Références changées à la main (une ou plusieurs) pour un phare de la liste
+    async function enregistrerRefs(i, refs, aussiBase) {
+      const phares = (l.phares || []).map((x, j) => (j === i ? { ...x, ref_oe: refs || null } : x));
+      const { error } = await supabase.from('listes_commande').update({ phares }).eq('id', l.id);
+      if (error) return window.alert(`Références non enregistrées : ${error.message}`);
+      onChange(toutes.map((x) => (x.id === l.id ? { ...x, phares } : x)));
+      const x = phares[i];
+      const ph = parId[x.id];
+      if (aussiBase && ph) {
+        try {
+          await d.enregistrerPhare({ ...ph, ref_oe: refs || null }, d.prive?.[x.id] || null);
+        } catch (e) {
+          window.alert(`Références gardées dans la liste, mais pas dans la fiche du phare : ${e.message || e}`);
+        }
+      }
+      setRefEditee(null);
     }
     const tl = voitPrix ? total(l) : null;
     const acompteUnique = acomptes && acomptes.length === 1 ? acomptes[0] : null;
@@ -799,6 +818,21 @@ function ListesEnvoyees({ listes: toutes, d, voitPrix, onFermer, onChange, onOuv
                   {voitPrix && <LignePrix pv={prixListe(x)} q={Number(x.qte) || 0} />}
                 </div>
               </button>
+              {refEditee === i ? (
+                <EditeurRefs
+                  valeur={x.ref_oe}
+                  patron={role === 'admin'}
+                  enBase={!!p}
+                  onAnnuler={() => setRefEditee(null)}
+                  onEnregistrer={(refs, aussiBase) => enregistrerRefs(i, refs, aussiBase)}
+                />
+              ) : (
+                ['admin', 'chine'].includes(role) && (
+                  <button type="button" className="lien-btn" style={{ textAlign: 'right', marginTop: -4 }} onClick={() => setRefEditee(i)}>
+                    ✏️ Changer / ajouter des réf.
+                  </button>
+                )
+              )}
               {voitPrix && (prixEdite === i ? (
                 <EditeurPrix
                   pv={prixListe(x)}
@@ -1020,9 +1054,7 @@ function ModifierListe({ l, d, onFermer, onEnregistre }) {
                 </div>
                 <div style={LIGNE_PETITE}>{[x.annees, libelleCote(x.cote), x.type_eclairage].filter(Boolean).join(' · ')}</div>
                 <div style={{ marginTop: 6 }}>
-                  <Champ label="Réf.">
-                    <input value={x.ref_oe || ''} onChange={(e) => majItem(i, { ref_oe: e.target.value })} placeholder="Référence" />
-                  </Champ>
+                  <ChampRefs label="Réf. (une ou plusieurs)" valeur={x.ref_oe} onChange={(v) => majItem(i, { ref_oe: v })} />
                 </div>
                 <div className="quantite" role="group" aria-label={`Quantité du phare ${i + 1}`}>
                   <span className="lab">Quantité</span>
@@ -1812,6 +1844,40 @@ function EditeurPrix({ pv, patron, enBase, onAnnuler, onEnregistrer }) {
           }}
         >
           {occupe ? '…' : 'Enregistrer le prix'}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function EditeurRefs({ valeur, patron, enBase, onAnnuler, onEnregistrer }) {
+  const [refs, setRefs] = useState(valeur || '');
+  const [aussiBase, setAussiBase] = useState(patron && enBase);
+  const [occupe, setOccupe] = useState(false);
+  return (
+    <div className="bloc" style={{ margin: '0 0 8px', borderColor: 'var(--rouge, #c92a2a)' }}>
+      <ChampRefs label="Réf. (une ou plusieurs)" valeur={valeur} onChange={setRefs} />
+      {patron && enBase && (
+        <label style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 14, margin: '6px 0' }}>
+          <input type="checkbox" checked={aussiBase} onChange={(e) => setAussiBase(e.target.checked)} style={{ width: 20, height: 20 }} />
+          Mettre aussi ces réf. dans la fiche du phare (base)
+        </label>
+      )}
+      <div className="deux">
+        <button type="button" className="btn" onClick={onAnnuler}>
+          Annuler
+        </button>
+        <button
+          type="button"
+          className="btn btn-rouge"
+          disabled={occupe}
+          onClick={async () => {
+            setOccupe(true);
+            await onEnregistrer(refs.trim(), aussiBase);
+            setOccupe(false);
+          }}
+        >
+          {occupe ? '…' : 'Enregistrer les réf.'}
         </button>
       </div>
     </div>

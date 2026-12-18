@@ -303,6 +303,19 @@ export function Interrupteur({ actif, onChange, label }) {
 export function LienRef({ valeur, suffixe = 'phare' }) {
   const { profil } = useDonnees();
   if (!valeur) return <span className="ref vide">Pas de référence</span>;
+  // Plusieurs références « A / B » : un lien Google par référence
+  const refs = decouperRefs(valeur);
+  if (refs.length > 1)
+    return (
+      <span className="ref" style={{ display: 'inline-flex', flexWrap: 'wrap', gap: '2px 8px' }}>
+        Réf.
+        {refs.map((r) => (
+          <a key={r} href={lienGoogle(`${r} ${suffixe}`)} target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()} style={{ color: 'inherit' }}>
+            {r}
+          </a>
+        ))}
+      </span>
+    );
   return (
     <a className="ref" href={lienGoogle(`${valeur} ${suffixe}`)} target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()}>
       Réf. {valeur}
@@ -448,6 +461,61 @@ export function ChoixShopify({ valeur, onChange }) {
           <span>{p.titre}</span>
         </button>
       ))}
+    </div>
+  );
+}
+
+// Plusieurs références pour un même phare : rangées dans un seul texte « A / B / C »
+export const decouperRefs = (t) =>
+  String(t || '')
+    .split(/\s*(?:\/|;|\n|\|)\s*/)
+    .map((x) => x.trim())
+    .filter(Boolean);
+export const joindreRefs = (liste) =>
+  liste
+    .map((x) => String(x || '').trim())
+    .filter(Boolean)
+    .join(' / ');
+
+// Saisie de une ou plusieurs références : une case par réf., ✕ pour en enlever, « + Ajouter une référence »
+export function ChampRefs({ label = 'Réf.', valeur, onChange, lienGoogle }) {
+  const [lignes, setLignes] = useState(() => {
+    const l = decouperRefs(valeur);
+    return l.length ? l : [''];
+  });
+  const changer = (nouvelles) => {
+    setLignes(nouvelles);
+    onChange(joindreRefs(nouvelles));
+  };
+  return (
+    <div className="champ">
+      <span>{label}</span>
+      <div style={{ display: 'grid', gap: 6 }}>
+        {lignes.map((r, i) => (
+          <div key={i} style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+            <input
+              value={r}
+              onChange={(e) => changer(lignes.map((x, j) => (j === i ? e.target.value : x)))}
+              placeholder={i === 0 ? 'Référence' : `Autre référence ${i + 1}`}
+              style={{ flex: 1, fontFamily: 'var(--mono)' }}
+              aria-label={`Référence ${i + 1}`}
+            />
+            {r.trim() && lienGoogle && (
+              <a className="petit-bouton neutre" style={{ display: 'inline-flex', alignItems: 'center' }} href={lienGoogle(r)} target="_blank" rel="noreferrer">
+                Google
+              </a>
+            )}
+            {lignes.length > 1 && (
+              <button type="button" className="petit-bouton neutre" aria-label={`Enlever la référence ${i + 1}`} onClick={() => changer(lignes.filter((_, j) => j !== i))}>
+                ✕
+              </button>
+            )}
+          </div>
+        ))}
+        <button type="button" className="lien-btn" style={{ justifySelf: 'start', padding: 0 }} onClick={() => setLignes([...lignes, ''])}>
+          + Ajouter une référence
+        </button>
+      </div>
     </div>
   );
 }
