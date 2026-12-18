@@ -464,3 +464,15 @@ body:has(.visionneuse, .etq-plein) .fleches-page { display: none; }
 .onglet.onglet-couleur { background: var(--c); border-color: var(--c); color: var(--t); font-weight: 700; }
 .onglet.onglet-couleur .n { background: rgba(255, 255, 255, 0.28); color: inherit; }
 .onglet.onglet-couleur[aria-selected='true'] { background: var(--c); border-color: #111; color: var(--t); box-shadow: 0 0 0 3px #111; }
+
+.mini-btn {
+  border: 1px solid #e3e3e3;
+  background: #fff;
+  color: var(--rouge, #b83c3c);
+  font-weight: 700;
+  font-size: 13px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  line-height: 1.2;
+  cursor: pointer;
+}

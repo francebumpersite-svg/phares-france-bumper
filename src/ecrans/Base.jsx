@@ -826,14 +826,7 @@ function ListesEnvoyees({ listes: toutes, d, voitPrix, onFermer, onChange, onOuv
                   onAnnuler={() => setRefEditee(null)}
                   onEnregistrer={(refs, aussiBase) => enregistrerRefs(i, refs, aussiBase)}
                 />
-              ) : (
-                ['admin', 'chine'].includes(role) && (
-                  <button type="button" className="lien-btn" style={{ textAlign: 'right', marginTop: -4 }} onClick={() => setRefEditee(i)}>
-                    ✏️ Changer / ajouter des réf.
-                  </button>
-                )
-              )}
-              {voitPrix && (prixEdite === i ? (
+              ) : voitPrix && prixEdite === i ? (
                 <EditeurPrix
                   pv={prixListe(x)}
                   patron={role === 'admin'}
@@ -842,10 +835,21 @@ function ListesEnvoyees({ listes: toutes, d, voitPrix, onFermer, onChange, onOuv
                   onEnregistrer={(rmb, eur, aussiBase) => enregistrerPrix(i, rmb, eur, aussiBase)}
                 />
               ) : (
-                <button type="button" className="lien-btn" style={{ textAlign: 'right', marginTop: -4 }} onClick={() => setPrixEdite(i)}>
-                  ✏️ Changer le prix
-                </button>
-              ))}
+                (['admin', 'chine'].includes(role) || voitPrix) && (
+                  <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 6, marginTop: -6 }}>
+                    {['admin', 'chine'].includes(role) && (
+                      <button type="button" className="mini-btn" onClick={() => { setPrixEdite(null); setRefEditee(i); }}>
+                        ✏️ Réf.
+                      </button>
+                    )}
+                    {voitPrix && (
+                      <button type="button" className="mini-btn" onClick={() => { setRefEditee(null); setPrixEdite(i); }}>
+                        ✏️ Prix
+                      </button>
+                    )}
+                  </div>
+                )
+              )}
               </div>
             );
           })}
