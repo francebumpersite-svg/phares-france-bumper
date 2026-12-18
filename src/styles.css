@@ -465,14 +465,26 @@ body:has(.visionneuse, .etq-plein) .fleches-page { display: none; }
 .onglet.onglet-couleur .n { background: rgba(255, 255, 255, 0.28); color: inherit; }
 .onglet.onglet-couleur[aria-selected='true'] { background: var(--c); border-color: #111; color: var(--t); box-shadow: 0 0 0 3px #111; }
 
-.mini-btn {
+.icones-carte {
+  position: absolute;
+  left: 10px;
+  top: 82px;
+  width: 64px;
+  display: flex;
+  justify-content: space-between;
+}
+.icone-btn {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
   border: 1px solid #e3e3e3;
   background: #fff;
-  color: var(--rouge, #b83c3c);
-  font-weight: 700;
-  font-size: 13px;
-  padding: 4px 10px;
-  border-radius: 999px;
-  line-height: 1.2;
+  font-size: 16px;
+  padding: 0;
+  line-height: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12);
   cursor: pointer;
 }

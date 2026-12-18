@@ -802,8 +802,8 @@ function ListesEnvoyees({ listes: toutes, d, voitPrix, onFermer, onChange, onOuv
           {items.map((x, i) => {
             const p = parId[x.id];
             return (
-              <div key={`${x.id}-${i}`} style={{ display: 'contents' }}>
-              <button type="button" className="carte" onClick={() => p && onOuvrir(p)} style={{ textAlign: 'left', width: '100%' }} disabled={!p}>
+              <div key={`${x.id}-${i}`} style={{ position: 'relative' }}>
+              <button type="button" className="carte" onClick={() => p && onOuvrir(p)} style={{ textAlign: 'left', width: '100%', minHeight: 126 }} disabled={!p}>
                 <Vignette chemin={p?.photos?.[0] || p?.photos_fiche?.[0] || x.photo} taille={64} />
                 <div className="corps">
                   <div className="titre">
@@ -818,6 +818,20 @@ function ListesEnvoyees({ listes: toutes, d, voitPrix, onFermer, onChange, onOuv
                   {voitPrix && <LignePrix pv={prixListe(x)} q={Number(x.qte) || 0} />}
                 </div>
               </button>
+              {(['admin', 'chine'].includes(role) || voitPrix) && refEditee !== i && prixEdite !== i && (
+                <div className="icones-carte">
+                  {['admin', 'chine'].includes(role) && (
+                    <button type="button" className="icone-btn" title="Changer / ajouter des réf." aria-label="Changer les références" onClick={() => { setPrixEdite(null); setRefEditee(i); }}>
+                      🏷️
+                    </button>
+                  )}
+                  {voitPrix && (
+                    <button type="button" className="icone-btn" title="Changer le prix" aria-label="Changer le prix" onClick={() => { setRefEditee(null); setPrixEdite(i); }}>
+                      💴
+                    </button>
+                  )}
+                </div>
+              )}
               {refEditee === i ? (
                 <EditeurRefs
                   valeur={x.ref_oe}
@@ -835,20 +849,7 @@ function ListesEnvoyees({ listes: toutes, d, voitPrix, onFermer, onChange, onOuv
                   onEnregistrer={(rmb, eur, aussiBase) => enregistrerPrix(i, rmb, eur, aussiBase)}
                 />
               ) : (
-                (['admin', 'chine'].includes(role) || voitPrix) && (
-                  <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 6, marginTop: -6 }}>
-                    {['admin', 'chine'].includes(role) && (
-                      <button type="button" className="mini-btn" onClick={() => { setPrixEdite(null); setRefEditee(i); }}>
-                        ✏️ Réf.
-                      </button>
-                    )}
-                    {voitPrix && (
-                      <button type="button" className="mini-btn" onClick={() => { setRefEditee(null); setPrixEdite(i); }}>
-                        ✏️ Prix
-                      </button>
-                    )}
-                  </div>
-                )
+                null
               )}
               </div>
             );
