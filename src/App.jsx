@@ -144,8 +144,21 @@ function Coque() {
 
   // Appui sur la notification de 18 h 30 : ouvre l'onglet Chiffre d'affaires
   useEffect(() => {
-    if (['#chiffre', '#enlevements'].includes(window.location.hash)) setOnglet(window.location.hash.slice(1));
-    const surMessage = (e) => e.data?.type === 'ouvrir-onglet' && setOnglet(e.data.onglet);
+    // Notification « Photos à prendre » : onglet Dropshipping, sous-onglet Photos
+    const ouvrirPhotos = () => {
+      try {
+        sessionStorage.setItem('vue-dropshipping', 'photos');
+      } catch {
+        /* rien */
+      }
+      setOnglet(role === 'chine' ? 'chine' : 'dropshipping');
+      window.dispatchEvent(new Event('vue-photos'));
+    };
+    if (window.location.hash === '#photos') {
+      if (role) ouvrirPhotos();
+    }
+    else if (['#chiffre', '#enlevements'].includes(window.location.hash)) setOnglet(window.location.hash.slice(1));
+    const surMessage = (e) => e.data?.type === 'ouvrir-onglet' && (e.data.onglet === 'photos' ? ouvrirPhotos() : setOnglet(e.data.onglet));
     navigator.serviceWorker?.addEventListener('message', surMessage);
     // Depuis l'appli elle-même (ex. « Créer l'acompte » dans Listes envoyées)
     const surEvenement = (e) => e.detail && setOnglet(e.detail);
@@ -154,7 +167,8 @@ function Coque() {
       navigator.serviceWorker?.removeEventListener('message', surMessage);
       window.removeEventListener('ouvrir-onglet', surEvenement);
     };
-  }, []);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [role]);
 
   function ongletsDuRole() {
     if (role === 'admin') return [...ONGLETS.filter((o) => o.id !== 'vente'), { id: 'reglages', label: 'Réglages' }];

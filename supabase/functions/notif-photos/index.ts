@@ -1,0 +1,79 @@
+// Dropshipping › Photos à prendre : notifications.
+// - action "cle"      : clé publique pour abonner le téléphone (patron ou Moussa)
+// - action "nouvelle" : le patron vient de créer une demande → on prévient Moussa (rôle chine)
+// - action "faite"    : Moussa a mis ses photos → on prévient le patron
+// N'écrit rien, à part le nettoyage des abonnements expirés.
+import webpush from "npm:web-push@3.6.7";
+import { admin, appelant, cors, json } from "../_shared/commun.ts";
+
+const SUJET_VAPID = "https://francebumpersite-svg.github.io/phares-france-bumper/";
+
+Deno.serve(async (req) => {
+  if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
+  try {
+    const sb = admin();
+    const moi = await appelant(req, sb);
+    if (!moi || !["admin", "chine"].includes(moi.role)) return json({ erreur: "Accès refusé" }, 403);
+    const { action, id } = await req.json().catch(() => ({}));
+
+    const { data: c } = await sb.from("config_interne").select("vapid_public, vapid_private").eq("id", 1).single();
+    if (action === "cle") {
+      if (!c?.vapid_public) return json({ erreur: "Notifications pas encore activées par le patron" }, 400);
+      return json({ cle: c.vapid_public });
+    }
+    if (!id || !["nouvelle", "faite"].includes(action)) return json({ erreur: "Demande manquante" }, 400);
+    if (action === "nouvelle" && moi.role !== "admin") return json({ erreur: "Accès refusé" }, 403);
+    if (action === "faite" && moi.role !== "chine") return json({ ok: true, ignore: true });
+
+    const { data: dem } = await sb.from("demandes_photos").select("*").eq("id", id).maybeSingle();
+    if (!dem) return json({ erreur: "Demande introuvable" }, 404);
+    if (!c?.vapid_public || !c?.vapid_private) return json({ ok: true, envoyees: 0, info: "notifications pas encore activées" });
+
+    const titre = [dem.vehicule, dem.ref].filter(Boolean).join(" · ") || "Phare";
+    let ids: string[] = [];
+    let message: Record<string, unknown>;
+    if (action === "nouvelle") {
+      const { data: p } = await sb.from("profils").select("id").eq("role", "chine").eq("actif", true);
+      ids = (p ?? []).map((x) => x.id);
+      message = {
+        titre: "📸 Photos à prendre",
+        corps: `${titre}${dem.description ? `\n${String(dem.description).slice(0, 140)}` : ""}`,
+        url: "./",
+        onglet: "photos",
+        tag: `photos-${dem.id}`,
+      };
+    } else {
+      const { data: p } = await sb.from("profils").select("id").eq("est_patron", true).eq("actif", true);
+      ids = (p ?? []).map((x) => x.id);
+      const n = (dem.photos_chine ?? []).length;
+      message = {
+        titre: `📸 ${moi.nom || "Moussa"} a mis ${n} photo${n > 1 ? "s" : ""}`,
+        corps: `${titre}${dem.note_chine ? `\n${dem.note_chine}` : ""}`,
+        url: "./",
+        onglet: "photos",
+        tag: `photos-${dem.id}`,
+      };
+    }
+    if (!ids.length) return json({ ok: true, envoyees: 0 });
+    const { data: abos } = await sb.from("push_abonnements").select("id, endpoint, p256dh, auth").in("user_id", ids);
+    let ok = 0;
+    for (const ab of abos ?? []) {
+      try {
+        const det = webpush.generateRequestDetails(
+          { endpoint: ab.endpoint, keys: { p256dh: ab.p256dh, auth: ab.auth } },
+          JSON.stringify(message),
+          { TTL: 24 * 3600, urgency: "high", vapidDetails: { subject: SUJET_VAPID, publicKey: c.vapid_public, privateKey: c.vapid_private } },
+        );
+        const r = await fetch(det.endpoint, { method: det.method, headers: det.headers as Record<string, string>, body: det.body });
+        if (r.status === 404 || r.status === 410) await sb.from("push_abonnements").delete().eq("id", ab.id);
+        else if (r.ok) ok++;
+        else console.error("push", r.status, await r.text());
+      } catch (err) {
+        console.error("push", err);
+      }
+    }
+    return json({ ok: true, envoyees: ok });
+  } catch (e) {
+    return json({ erreur: (e as Error).message }, 500);
+  }
+});

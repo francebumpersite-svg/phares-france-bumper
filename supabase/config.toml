@@ -26,3 +26,6 @@ verify_jwt = false
 
 [functions.liste-smain]
 verify_jwt = false
+
+[functions.notif-photos]
+verify_jwt = false

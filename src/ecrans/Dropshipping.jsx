@@ -1,11 +1,51 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useDonnees } from '../lib/donnees.jsx';
 import { STATUTS_DROP, dateCourte, euro, nombre, normaliser } from '../lib/outils.js';
+import PhotosAPrendre from './PhotosAPrendre.jsx';
 import { BoutonPhoto, Champ, Feuille, Icone, LienRef, PhotoGrande, Segments, Vide, Vignette } from '../composants/ui.jsx';
+
+// Sous-onglets : commandes clients / photos à prendre (ouvert sur « photos » depuis une notification)
+function vueDepart() {
+  try {
+    const v = sessionStorage.getItem('vue-dropshipping');
+    sessionStorage.removeItem('vue-dropshipping');
+    return v === 'photos' ? 'photos' : 'commandes';
+  } catch {
+    return 'commandes';
+  }
+}
+function ChoixVue({ vue, setVue }) {
+  return (
+    <div style={{ padding: '10px 16px 0' }}>
+      <Segments valeur={vue} onChange={setVue} options={[['commandes', '🛒 Commandes clients'], ['photos', '📸 Photos à prendre']]} />
+    </div>
+  );
+}
 
 const COULEUR = { a_commander: 'p-orange', commande: 'p-bleu', expedie: 'p-bleu', recu: 'p-vert', livre: 'p-vert', annule: '' };
 
 export default function Dropshipping() {
+  const [vue, setVue] = useState(vueDepart);
+  useEffect(() => {
+    const f = () => setVue('photos');
+    window.addEventListener('vue-photos', f);
+    return () => window.removeEventListener('vue-photos', f);
+  }, []);
+  return (
+    <>
+      <ChoixVue vue={vue} setVue={setVue} />
+      {vue === 'photos' ? (
+        <main>
+          <PhotosAPrendre />
+        </main>
+      ) : (
+        <Commandes />
+      )}
+    </>
+  );
+}
+
+function Commandes() {
   const d = useDonnees();
   const lecture = d.profil?.role === 'lecteur';
   const [filtre, setFiltre] = useState('en_cours');
@@ -221,6 +261,27 @@ function FicheDropship({ drop, onFermer, lecture }) {
 
 // Vue du collègue en Chine : uniquement les commandes à traiter
 export function VueChine() {
+  const [vue, setVue] = useState(vueDepart);
+  useEffect(() => {
+    const f = () => setVue('photos');
+    window.addEventListener('vue-photos', f);
+    return () => window.removeEventListener('vue-photos', f);
+  }, []);
+  return (
+    <>
+      <ChoixVue vue={vue} setVue={setVue} />
+      {vue === 'photos' ? (
+        <main>
+          <PhotosAPrendre chine />
+        </main>
+      ) : (
+        <CommandesChine />
+      )}
+    </>
+  );
+}
+
+function CommandesChine() {
   const d = useDonnees();
   const [filtre, setFiltre] = useState('a_faire');
   const [grande, setGrande] = useState(null);
