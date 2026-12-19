@@ -4,8 +4,30 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useDonnees } from '../lib/donnees.jsx';
 import { appelFonction, supabase, urlPhoto } from '../lib/supabase.js';
-import { compresserPhoto, dateCourte, normaliser, uid } from '../lib/outils.js';
-import { Champ, Feuille, Icone, PhotoGrande, Segments, Vide, Vignette } from '../composants/ui.jsx';
+import { compresserPhoto, dateCourte, libelleCote, normaliser, uid } from '../lib/outils.js';
+import { BarreFiltres, Champ, Feuille, Icone, LienRef, PhotoGrande, Segments, Vide, Vignette, useFiltres } from '../composants/ui.jsx';
+import { trierParModele } from './Base.jsx';
+
+// Nom lisible d'une demande (notifications, titres)
+const nomDemande = (x) =>
+  [[x.marque, x.modele].filter(Boolean).join(' '), x.type_eclairage, x.cote ? libelleCote(x.cote) : ''].filter(Boolean).join(' · ') || x.vehicule || 'Phare';
+
+const CONSIGNES =
+  "Photos à prendre (bien nettes, bonne lumière, fond clair, sans filigrane) :\n• face avant\n• arrière\n• vue de côté\n• l'étiquette avec la référence (bien lisible)\n• la prise (fiche) bien de face, avec tous les contacts visibles\n\nRegarde les photos d'exemple pour être sûr que c'est le bon modèle. Vérifie la référence sur l'étiquette avant de photographier.";
+
+function descriptionAuto(p) {
+  return [
+    `Phare avant ${p.cote === 'gauche' ? 'GAUCHE' : 'DROIT'}, ${p.marque} ${p.modele}, ${p.annees}.`,
+    p.type_eclairage ? `Éclairage : ${p.type_eclairage}${p.option ? ` (option ${p.marque} ${p.option})` : ''}.` : '',
+    p.ref ? `Réf. sur le phare : ${p.ref}` : '',
+    p.ref_catalogue ? `Réf. catalogue ${p.marque} : ${p.ref_catalogue}` : '',
+    ...(p.notes || []),
+    '',
+    CONSIGNES
+  ]
+    .filter((l, i, t) => l || (i > 0 && t[i - 1]))
+    .join('\n');
+}
 
 const mois = () => new Date().toISOString().slice(0, 7);
 
@@ -129,7 +151,6 @@ export default function PhotosAPrendre({ chine = false }) {
   const patron = role === 'admin';
   const [lignes, setLignes] = useState(null);
   const [filtre, setFiltre] = useState('a_faire');
-  const [q, setQ] = useState('');
   const [fiche, setFiche] = useState(null);
 
   async function charger() {
@@ -150,20 +171,24 @@ export default function PhotosAPrendre({ chine = false }) {
   }, []);
 
   const nbAFaire = (lignes || []).filter((x) => x.statut === 'a_faire').length;
-  const vues = useMemo(() => {
-    const n = normaliser(q);
-    return (lignes || []).filter((x) => {
-      if (filtre !== 'tout' && x.statut !== filtre) return false;
-      if (n && !normaliser([x.vehicule, x.ref, x.description].join(' ')).includes(n)) return false;
-      return true;
-    });
-  }, [lignes, filtre, q]);
+  // Mêmes champs que les phares de Commande phare : tri par modèle, filtres Marque / Modèle / Année / Côté
+  const parStatut = useMemo(
+    () =>
+      (lignes || [])
+        .filter((x) => filtre === 'tout' || x.statut === filtre)
+        .map((x) => ({ ...x, marque: x.marque || '', modele: x.modele || x.vehicule || '', ref_oe: x.ref, note: x.description, created_at: x.cree_le })),
+    [lignes, filtre]
+  );
+  const filtres = useFiltres(parStatut);
+  const vues = useMemo(() => trierParModele(filtres.filtres), [filtres.filtres]);
+  const [grande, setGrande] = useState(null);
+  const [importer, setImporter] = useState(false);
 
   const ouverte = fiche?.id ? (lignes || []).find((x) => x.id === fiche.id) || fiche : fiche;
 
   return (
     <>
-      <div style={{ display: 'grid', gap: 8, margin: '10px 0' }}>
+      <div style={{ display: 'grid', gap: 8, margin: '10px 0 0' }}>
         {chine && <ActiverNotif />}
         <Segments
           valeur={filtre}
@@ -174,57 +199,251 @@ export default function PhotosAPrendre({ chine = false }) {
             ['tout', 'Toutes']
           ]}
         />
-        <label className="recherche">
-          <Icone.loupe />
-          <input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Véhicule, référence…" aria-label="Rechercher" />
-        </label>
       </div>
+      <BarreFiltres {...filtres} />
       {lignes === null && <p className="details">Chargement…</p>}
       <div className="liste">
-        {vues.map((x) => (
-          <button type="button" className="carte" key={x.id} onClick={() => setFiche(x)}>
-            <Vignette chemin={x.photos_chine?.[0] || x.photos?.[0]} taille={64} />
-            <span className="corps">
-              <span className="titre" style={{ display: 'block' }}>{x.vehicule || 'Phare'}</span>
-              {x.ref && <span className="ref" style={{ display: 'block' }}>Réf. {x.ref}</span>}
-              {x.description && (
-                <span className="details" style={{ display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>
-                  {x.description}
-                </span>
-              )}
-              <span className="pastilles">
-                {x.statut === 'fait' ? (
-                  <span className="pastille p-vert">✅ {x.photos_chine?.length || 0} photo{(x.photos_chine?.length || 0) > 1 ? 's' : ''} reçue{(x.photos_chine?.length || 0) > 1 ? 's' : ''}</span>
-                ) : (
-                  <span className="pastille p-orange">📸 À prendre{x.photos_chine?.length ? ` · ${x.photos_chine.length} déjà` : ''}</span>
-                )}
-                <span className="pastille">{dateCourte(x.cree_le)}</span>
-              </span>
-            </span>
-          </button>
-        ))}
+        {vues.map((x, i) => {
+          const avant = vues[i - 1];
+          const nouveauModele = !avant || avant.marque !== x.marque || avant.modele !== x.modele;
+          const toutes = [...(x.photos_chine || []), ...(x.photos || [])];
+          const nChine = x.photos_chine?.length || 0;
+          return (
+            <div key={x.id} style={{ display: 'contents' }}>
+              {nouveauModele && x.modele && <h2 className="groupe">{[x.marque, x.modele].filter(Boolean).join(' ')}</h2>}
+              <div className="carte">
+                <Vignette chemin={toutes[0]} taille={110} onClick={() => (toutes.length ? setGrande({ chemins: toutes, i: 0 }) : setFiche(x))} />
+                <div className="corps">
+                  <button type="button" className="ouvrir" onClick={() => setFiche(x)}>
+                    <span className="titre">{x.marque || 'Phare'}</span>
+                    <span className="mvc">
+                      <span>
+                        <span className="lab">Modèle</span>
+                        <span className="val">{x.modele || '—'}</span>
+                      </span>
+                      <span>
+                        <span className="lab">Année</span>
+                        <span className="val">{x.annees || '—'}</span>
+                      </span>
+                      <span>
+                        <span className="lab">Côté</span>
+                        <span className="val">{libelleCote(x.cote)}</span>
+                      </span>
+                    </span>
+                    {x.type_eclairage && (
+                      <span className="options-phare">
+                        <span className="lab">Options</span> <span className="val">{x.type_eclairage}</span>
+                      </span>
+                    )}
+                  </button>
+                  <LienRef valeur={x.ref} />
+                  <div className="pastilles">
+                    {x.statut === 'fait' ? (
+                      <span className="pastille p-vert">✅ {nChine} photo{nChine > 1 ? 's' : ''} reçue{nChine > 1 ? 's' : ''}</span>
+                    ) : (
+                      <span className="pastille p-orange">📸 À prendre{nChine ? ` · ${nChine} déjà` : ''}</span>
+                    )}
+                    <span className="pastille">{dateCourte(x.cree_le)}</span>
+                  </div>
+                  {toutes.length > 1 && (
+                    <div className="mini-photos" aria-label={`${toutes.length} photos`}>
+                      {toutes.map((c, k) => (
+                        <button key={c} type="button" className="mini-photo" onClick={() => setGrande({ chemins: toutes, i: k })} aria-label={`Photo ${k + 1}`}>
+                          <img src={urlPhoto(c)} alt="" loading="lazy" />
+                          {k < nChine && <span>Moussa</span>}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          );
+        })}
       </div>
       {lignes && !vues.length && (
-        <Vide titre="Aucune demande" texte={filtre === 'a_faire' ? (chine ? 'Les phares à photographier apparaîtront ici.' : 'Appuie sur « Nouvelle demande de photos ».') : ''} />
+        <Vide titre="Aucune demande" texte={filtre === 'a_faire' ? (chine ? 'Les phares à photographier apparaîtront ici.' : 'Appuie sur « Nouvelle demande » ou « Importer un PDF ».') : ''} />
       )}
       {patron && !chine && (
         <div className="barre">
-          <div className="barre-in">
-            <button type="button" className="btn btn-rouge" onClick={() => setFiche({})}>
-              📸 Nouvelle demande de photos
+          <div className="barre-in" style={{ display: 'flex', gap: 8 }}>
+            <button type="button" className="btn" style={{ flex: 1 }} onClick={() => setImporter(true)}>
+              📄 Importer un PDF
+            </button>
+            <button type="button" className="btn btn-rouge" style={{ flex: 1 }} onClick={() => setFiche({})}>
+              📸 Nouvelle demande
             </button>
           </div>
         </div>
       )}
       {ouverte && <FicheDemande dem={ouverte} chine={chine} patron={patron && !chine} onFermer={() => setFiche(null)} onChange={charger} />}
+      {importer && <ImportPdf existantes={lignes || []} onFermer={() => setImporter(false)} onChange={charger} />}
+      {grande && <PhotoGrande chemins={grande.chemins} depart={grande.i} onFermer={() => setGrande(null)} />}
     </>
+  );
+}
+
+// Import d'un PDF « fiches phares » : une demande par phare, avec ses vraies photos
+function ImportPdf({ existantes, onFermer, onChange }) {
+  const d = useDonnees();
+  const ref = useRef(null);
+  const [phares, setPhares] = useState(null);
+  const [choix, setChoix] = useState(new Set());
+  const [occupe, setOccupe] = useState('');
+  const [erreur, setErreur] = useState('');
+  const [apercus, setApercus] = useState([]);
+  const deja = (p) => existantes.some((x) => x.ref && p.ref && normaliser(x.ref).split(/\s*\/\s*/)[0] === normaliser(p.ref));
+
+  useEffect(() => () => apercus.forEach((u) => URL.revokeObjectURL(u)), [apercus]);
+
+  async function lire(f) {
+    setErreur('');
+    try {
+      const { lireFichesPdf } = await import('../lib/pdfFiches.js');
+      const l = await lireFichesPdf(f, setOccupe);
+      if (!l.length) setErreur('Aucune fiche phare trouvée dans ce PDF.');
+      setPhares(l);
+      setApercus(l.map((p) => (p.images[0] ? URL.createObjectURL(p.images[0]) : null)));
+      setChoix(new Set(l.map((p, i) => (deja(p) ? null : i)).filter((i) => i != null)));
+    } catch (e) {
+      setErreur(`Lecture impossible : ${e.message || e}`);
+    } finally {
+      setOccupe('');
+    }
+  }
+
+  async function creer() {
+    setErreur('');
+    const ids = [];
+    try {
+      const liste = phares.filter((_, i) => choix.has(i));
+      let n = 0;
+      for (const p of liste) {
+        n++;
+        const photos = [];
+        let k = 0;
+        for (const b of p.images) {
+          setOccupe(`Phare ${n}/${liste.length} · photo ${++k}/${p.images.length}…`);
+          const chemin = `demandes-photos/${mois()}/${uid()}.jpg`;
+          const { error } = await supabase.storage.from('photos').upload(chemin, b, { contentType: 'image/jpeg' });
+          if (error) throw error;
+          photos.push(chemin);
+        }
+        const ligne = {
+          marque: p.marque,
+          modele: p.modele,
+          annees: p.annees,
+          cote: p.cote,
+          type_eclairage: p.type_eclairage,
+          ref: [p.ref, p.ref_catalogue].filter(Boolean).join(' / ') || null,
+          description: descriptionAuto(p),
+          photos
+        };
+        ligne.vehicule = nomDemande(ligne);
+        const r = await supabase.from('demandes_photos').insert(ligne).select('id').single();
+        if (r.error) throw r.error;
+        ids.push(r.data.id);
+      }
+      if (ids.length) appelFonction('notif-photos', { action: 'nouvelle', ids }).catch(() => {});
+      onChange();
+      onFermer();
+    } catch (e) {
+      setErreur(`Erreur : ${e.message || e}${ids.length ? ` (${ids.length} demande(s) déjà créée(s))` : ''}`);
+      onChange();
+    } finally {
+      setOccupe('');
+    }
+  }
+
+  return (
+    <Feuille
+      titre="📄 Importer un PDF de phares"
+      onFermer={onFermer}
+      pied={
+        <>
+          {erreur && <div className="bandeau erreur">{erreur}</div>}
+          {phares?.length > 0 && (
+            <button type="button" className="btn btn-rouge btn-plein" onClick={creer} disabled={!!occupe || !choix.size}>
+              {occupe || `📸 Envoyer ${choix.size} demande${choix.size > 1 ? 's' : ''} à Moussa`}
+            </button>
+          )}
+        </>
+      }
+    >
+      <div className="aide" style={{ marginTop: 0 }}>
+        Choisis un PDF « fiches phares » France Bumper : chaque phare devient une demande, avec ses photos, le modèle, les années, le côté et les références.
+      </div>
+      {!phares && (
+        <>
+          <button type="button" className="bouton-photo" style={{ width: '100%' }} onClick={() => ref.current?.click()} disabled={!!occupe}>
+            <Icone.photo />
+            <span>{occupe || 'Choisir le PDF'}</span>
+          </button>
+          <input
+            ref={ref}
+            type="file"
+            accept="application/pdf"
+            hidden
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              e.target.value = '';
+              if (f) lire(f);
+            }}
+          />
+        </>
+      )}
+      {phares && (
+        <div className="liste">
+          {phares.map((p, i) => {
+            const on = choix.has(i);
+            return (
+              <div key={i} className={on ? 'carte sel' : 'carte'}>
+                <button
+                  type="button"
+                  className={on ? 'case on' : 'case'}
+                  aria-pressed={on}
+                  aria-label={`Choisir ${p.modele} ${p.cote}`}
+                  onClick={() =>
+                    setChoix((s) => {
+                      const n = new Set(s);
+                      n.has(i) ? n.delete(i) : n.add(i);
+                      return n;
+                    })
+                  }
+                >
+                  {on && <Icone.coche />}
+                </button>
+                <Vignette url={apercus[i]} taille={90} />
+                <div className="corps">
+                  <div className="titre">
+                    {p.marque} {p.modele}
+                  </div>
+                  <div className="details">
+                    {[p.annees, libelleCote(p.cote), p.type_eclairage].filter(Boolean).join(' · ')}
+                  </div>
+                  <div className="ref">{[p.ref, p.ref_catalogue].filter(Boolean).join(' / ')}</div>
+                  <div className="pastilles">
+                    <span className="pastille">{p.images.length} photo{p.images.length > 1 ? 's' : ''}</span>
+                    {deja(p) && <span className="pastille p-orange">Déjà demandé</span>}
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </Feuille>
   );
 }
 
 function FicheDemande({ dem, chine, patron, onFermer, onChange }) {
   const d = useDonnees();
   const nouveau = !dem.id;
-  const [x, setX] = useState(() => ({ vehicule: '', ref: '', description: '', photos: [], photos_chine: [], note_chine: '', ...dem }));
+  const [x, setX] = useState(() => {
+    const v = { vehicule: '', marque: '', modele: '', annees: '', cote: '', type_eclairage: '', ref: '', description: '', photos: [], photos_chine: [], note_chine: '', ...dem };
+    for (const k of ['vehicule', 'marque', 'modele', 'annees', 'cote', 'type_eclairage', 'ref', 'description', 'note_chine']) v[k] = v[k] || '';
+    return v;
+  });
   const [occupe, setOccupe] = useState('');
   const [erreur, setErreur] = useState('');
   const [grande, setGrande] = useState(null); // { chemins, i }
@@ -270,8 +489,19 @@ function FicheDemande({ dem, chine, patron, onFermer, onChange }) {
 
   async function enregistrer() {
     if (!x.photos.length && !x.description.trim()) return setErreur('Mets au moins une photo ou une description.');
+    if (!x.marque.trim() && !x.modele.trim() && !x.vehicule.trim()) return setErreur('Mets au moins la marque et le modèle.');
     setOccupe('Enregistrement…');
-    const champs = { vehicule: x.vehicule.trim() || null, ref: x.ref.trim() || null, description: x.description.trim() || null, photos: x.photos };
+    const champs = {
+      marque: x.marque.trim() || null,
+      modele: x.modele.trim() || null,
+      annees: x.annees.trim() || null,
+      cote: x.cote || null,
+      type_eclairage: x.type_eclairage.trim() || null,
+      ref: x.ref.trim() || null,
+      description: x.description.trim() || null,
+      photos: x.photos
+    };
+    champs.vehicule = champs.marque || champs.modele ? nomDemande(champs) : x.vehicule.trim() || null;
     const r = nouveau ? await supabase.from('demandes_photos').insert(champs).select('id').single() : await supabase.from('demandes_photos').update(champs).eq('id', x.id);
     setOccupe('');
     if (r.error) return setErreur(r.error.message);
@@ -314,7 +544,7 @@ function FicheDemande({ dem, chine, patron, onFermer, onChange }) {
     setErreur('');
     setOccupe('Préparation des photos…');
     try {
-      const nom = normaliser([x.vehicule, x.ref].filter(Boolean).join(' ') || 'phare')
+      const nom = normaliser([x.marque, x.modele, x.cote, (x.ref || '').split('/')[0]].filter(Boolean).join(' ') || x.vehicule || 'phare')
         .replace(/[^a-z0-9]+/g, '-')
         .replace(/^-|-$/g, '');
       const fichiers = [];
@@ -364,14 +594,26 @@ function FicheDemande({ dem, chine, patron, onFermer, onChange }) {
   );
 
   return (
-    <Feuille titre={nouveau ? 'Nouvelle demande de photos' : x.vehicule || 'Photos à prendre'} onFermer={onFermer} pied={pied}>
+    <Feuille titre={nouveau ? 'Nouvelle demande de photos' : nomDemande(x)} onFermer={onFermer} pied={pied}>
       <div style={{ display: 'grid', gap: 12 }}>
         <div className="bloc">
           <h4>Le phare à photographier</h4>
           {modifiable ? (
             <>
-              <Champ label="Véhicule">
-                <input value={x.vehicule || ''} onChange={maj('vehicule')} placeholder="Ex. BMW X3 G01 · Full LED adaptatif · Gauche" />
+              <div className="deux">
+                <Champ label="Marque">
+                  <input value={x.marque} onChange={maj('marque')} placeholder="Ex. BMW" />
+                </Champ>
+                <Champ label="Modèle">
+                  <input value={x.modele} onChange={maj('modele')} placeholder="Ex. Série 3 G20" />
+                </Champ>
+              </div>
+              <Champ label="Années">
+                <input value={x.annees} onChange={maj('annees')} placeholder="Ex. 03/2019 à 06/2022" />
+              </Champ>
+              <Segments valeur={x.cote} onChange={(v) => setX((o) => ({ ...o, cote: v }))} options={[['gauche', 'Gauche'], ['droit', 'Droit']]} />
+              <Champ label="Options (éclairage)">
+                <input value={x.type_eclairage} onChange={maj('type_eclairage')} placeholder="Ex. Full LED adaptatif Matrix" />
               </Champ>
               <Champ label="Référence (facultatif)">
                 <input value={x.ref || ''} onChange={maj('ref')} style={{ fontFamily: 'var(--mono)' }} />
@@ -387,7 +629,8 @@ function FicheDemande({ dem, chine, patron, onFermer, onChange }) {
             </>
           ) : (
             <>
-              <div className="titre">{x.vehicule || 'Phare'}</div>
+              <div className="titre">{nomDemande(x)}</div>
+              {x.annees && <div className="details">{x.annees}</div>}
               {x.ref && <div className="ref">Réf. {x.ref}</div>}
               {x.description && <div style={{ whiteSpace: 'pre-line', marginTop: 6, fontSize: 15 }}>{x.description}</div>}
             </>

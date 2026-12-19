@@ -14,7 +14,10 @@ Deno.serve(async (req) => {
     const sb = admin();
     const moi = await appelant(req, sb);
     if (!moi || !["admin", "chine"].includes(moi.role)) return json({ erreur: "Accès refusé" }, 403);
-    const { action, id } = await req.json().catch(() => ({}));
+    const corps = await req.json().catch(() => ({}));
+    const action = corps.action;
+    const ids0: string[] = Array.isArray(corps.ids) ? corps.ids : corps.id ? [corps.id] : [];
+    const id = ids0[0];
 
     const { data: c } = await sb.from("config_interne").select("vapid_public, vapid_private").eq("id", 1).single();
     if (action === "cle") {
@@ -25,22 +28,25 @@ Deno.serve(async (req) => {
     if (action === "nouvelle" && moi.role !== "admin") return json({ erreur: "Accès refusé" }, 403);
     if (action === "faite" && moi.role !== "chine") return json({ ok: true, ignore: true });
 
-    const { data: dem } = await sb.from("demandes_photos").select("*").eq("id", id).maybeSingle();
+    const { data: dems } = await sb.from("demandes_photos").select("*").in("id", ids0.slice(0, 50));
+    const dem = (dems ?? []).find((x) => x.id === id) ?? (dems ?? [])[0];
     if (!dem) return json({ erreur: "Demande introuvable" }, 404);
+    const nom = (x: Record<string, string>) => [[x.marque, x.modele].filter(Boolean).join(" "), x.type_eclairage, x.cote === "gauche" ? "Gauche" : x.cote === "droit" ? "Droit" : ""].filter(Boolean).join(" · ") || x.vehicule || "Phare";
     if (!c?.vapid_public || !c?.vapid_private) return json({ ok: true, envoyees: 0, info: "notifications pas encore activées" });
 
-    const titre = [dem.vehicule, dem.ref].filter(Boolean).join(" · ") || "Phare";
+    const titre = nom(dem);
     let ids: string[] = [];
     let message: Record<string, unknown>;
     if (action === "nouvelle") {
       const { data: p } = await sb.from("profils").select("id").eq("role", "chine").eq("actif", true);
       ids = (p ?? []).map((x) => x.id);
+      const n = (dems ?? []).length;
       message = {
-        titre: "📸 Photos à prendre",
-        corps: `${titre}${dem.description ? `\n${String(dem.description).slice(0, 140)}` : ""}`,
+        titre: n > 1 ? `📸 ${n} phares à prendre en photo` : "📸 Photos à prendre",
+        corps: n > 1 ? (dems ?? []).map(nom).slice(0, 6).join("\n") : `${titre}${dem.ref ? `\nRéf. ${dem.ref}` : ""}`,
         url: "./",
         onglet: "photos",
-        tag: `photos-${dem.id}`,
+        tag: n > 1 ? `photos-lot-${dem.id}` : `photos-${dem.id}`,
       };
     } else {
       const { data: p } = await sb.from("profils").select("id").eq("est_patron", true).eq("actif", true);
