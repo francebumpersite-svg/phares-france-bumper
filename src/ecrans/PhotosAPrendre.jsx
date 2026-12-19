@@ -68,7 +68,7 @@ function Grille({ chemins, onOuvrir, onRetirer }) {
 }
 
 // Bouton pour que Moussa reçoive une notification à chaque nouvelle demande
-function ActiverNotif() {
+export function ActiverNotif({ libelle = '🔔 Recevoir une notification à chaque nouvelle demande' }) {
   const d = useDonnees();
   const [etat, setEtat] = useState('verif');
   useEffect(() => {
@@ -108,7 +108,7 @@ function ActiverNotif() {
   }
   return (
     <button type="button" className="btn" style={{ width: '100%', marginBottom: 10 }} onClick={activer}>
-      🔔 Recevoir une notification à chaque nouvelle demande
+      {libelle}
     </button>
   );
 }

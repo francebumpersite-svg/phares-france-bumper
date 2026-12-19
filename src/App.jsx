@@ -10,6 +10,7 @@ import Fournisseurs from './ecrans/Fournisseurs.jsx';
 import Peinture from './ecrans/Peinture.jsx';
 import ChiffreAffaires from './ecrans/ChiffreAffaires.jsx';
 import { Ruptures, MeilleuresVentes } from './ecrans/Shopify.jsx';
+import Nouveautes from './composants/Nouveautes.jsx';
 import Dropshipping, { VueChine } from './ecrans/Dropshipping.jsx';
 import Retours from './ecrans/Retours.jsx';
 import Acomptes from './ecrans/Acomptes.jsx';
@@ -107,6 +108,7 @@ function Coque() {
   const [conv, setConv] = useState(false);
   const [partage, setPartage] = useState(null);
   const [infoPartage, setInfoPartage] = useState('');
+  const [forcerNouv, setForcerNouv] = useState(false);
 
   const acces = !!profil?.acces_fournisseurs;
   const patron = role === 'admin' && !!profil?.est_patron;
@@ -156,12 +158,12 @@ function Coque() {
     };
     if (window.location.hash === '#photos') {
       if (role) ouvrirPhotos();
-    }
+    } else if (window.location.hash === '#nouveautes') setForcerNouv(true);
     else if (['#chiffre', '#enlevements'].includes(window.location.hash)) setOnglet(window.location.hash.slice(1));
-    const surMessage = (e) => e.data?.type === 'ouvrir-onglet' && (e.data.onglet === 'photos' ? ouvrirPhotos() : setOnglet(e.data.onglet));
+    const surMessage = (e) => e.data?.type === 'ouvrir-onglet' && (e.data.onglet === 'photos' ? ouvrirPhotos() : e.data.onglet === 'nouveautes' ? setForcerNouv(true) : setOnglet(e.data.onglet));
     navigator.serviceWorker?.addEventListener('message', surMessage);
     // Depuis l'appli elle-même (ex. « Créer l'acompte » dans Listes envoyées)
-    const surEvenement = (e) => e.detail && setOnglet(e.detail);
+    const surEvenement = (e) => e.detail && (e.detail === 'photos' ? ouvrirPhotos() : setOnglet(e.detail));
     window.addEventListener('ouvrir-onglet', surEvenement);
     return () => {
       navigator.serviceWorker?.removeEventListener('message', surMessage);
@@ -339,6 +341,15 @@ function Coque() {
         </Suspense>
       )}
       {actif === 'reglages' && <Reglages />}
+
+      <Nouveautes
+        userId={profil?.id}
+        role={role}
+        actif={!!role && !patron}
+        forcer={forcerNouv}
+        onForcerFini={() => setForcerNouv(false)}
+        onOuvrir={(o) => window.dispatchEvent(new CustomEvent('ouvrir-onglet', { detail: o }))}
+      />
 
       {menu && (
         <Feuille titre="Mon compte" onFermer={() => setMenu(false)}>

@@ -29,3 +29,6 @@ verify_jwt = false
 
 [functions.notif-photos]
 verify_jwt = false
+
+[functions.nouveautes]
+verify_jwt = false
