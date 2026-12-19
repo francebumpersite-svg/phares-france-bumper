@@ -170,16 +170,45 @@ export default function PhotosAPrendre({ chine = false }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const nbAFaire = (lignes || []).filter((x) => x.statut === 'a_faire').length;
+  // Moussa ne voit que les phares que le patron a cochés « à photographier »
+  const visibles = useMemo(() => (lignes || []).filter((x) => !chine || x.coche_le), [lignes, chine]);
+  const nbAFaire = visibles.filter((x) => x.statut === 'a_faire').length;
   // Mêmes champs que les phares de Commande phare : tri par modèle, filtres Marque / Modèle / Année / Côté
   const parStatut = useMemo(
     () =>
-      (lignes || [])
+      visibles
         .filter((x) => filtre === 'tout' || x.statut === filtre)
         .map((x) => ({ ...x, marque: x.marque || '', modele: x.modele || x.vehicule || '', ref_oe: x.ref, note: x.description, created_at: x.cree_le })),
-    [lignes, filtre]
+    [visibles, filtre]
   );
   const filtres = useFiltres(parStatut);
+  const peutCocher = patron && !chine;
+  const aPrevenir = (lignes || []).filter((x) => x.coche_le && !x.notifie_le);
+  const [envoi, setEnvoi] = useState(false);
+
+  // Le patron coche / décoche un phare (ou tout un modèle) : Moussa le voit dans sa liste
+  async function cocher(liste, on) {
+    const ids = liste.map((x) => x.id);
+    const champs = on ? { coche_le: new Date().toISOString() } : { coche_le: null, notifie_le: null };
+    setLignes((l) => (l || []).map((x) => (ids.includes(x.id) && (!on || !x.coche_le) ? { ...x, ...champs } : x)));
+    const q = supabase.from('demandes_photos').update(champs).in('id', ids);
+    const { error } = await (on ? q.is('coche_le', null) : q);
+    if (error) {
+      d.setErreur(error.message);
+      charger();
+    }
+  }
+
+  async function prevenirMoussa() {
+    const ids = aPrevenir.map((x) => x.id);
+    if (!ids.length) return;
+    setEnvoi(true);
+    const { error } = await supabase.from('demandes_photos').update({ notifie_le: new Date().toISOString() }).in('id', ids);
+    if (error) d.setErreur(error.message);
+    else appelFonction('notif-photos', { action: 'nouvelle', ids }).catch(() => {});
+    setEnvoi(false);
+    charger();
+  }
   const vues = useMemo(() => trierParModele(filtres.filtres), [filtres.filtres]);
   const [grande, setGrande] = useState(null);
   const [importer, setImporter] = useState(false);
@@ -201,6 +230,11 @@ export default function PhotosAPrendre({ chine = false }) {
         />
       </div>
       <BarreFiltres {...filtres} />
+      {peutCocher && (
+        <div className="aide" style={{ margin: '0 0 8px' }}>
+          Coche les phares que Moussa doit photographier (ou « ☑ Tout cocher » sur un modèle), puis appuie sur « 📣 Envoyer à Moussa ». Il ne voit que les phares cochés.
+        </div>
+      )}
       {lignes === null && <p className="details">Chargement…</p>}
       <div className="liste">
         {vues.map((x, i) => {
@@ -211,8 +245,33 @@ export default function PhotosAPrendre({ chine = false }) {
           const nChine = x.photos_chine?.length || 0;
           return (
             <div key={x.id} style={{ display: 'contents' }}>
-              {nouveauModele && x.modele && <h2 className="groupe">{[x.marque, x.modele].filter(Boolean).join(' ')}</h2>}
-              <div className="carte">
+              {nouveauModele && x.modele && (
+                <h2 className="groupe" style={{ display: 'flex', alignItems: 'center', gap: 8, justifyContent: 'space-between' }}>
+                  <span>{[x.marque, x.modele].filter(Boolean).join(' ')}</span>
+                  {peutCocher &&
+                    (() => {
+                      const memes = vues.filter((v) => v.marque === x.marque && v.modele === x.modele);
+                      const tous = memes.every((v) => v.coche_le);
+                      return (
+                        <button type="button" className="lien-btn" style={{ fontSize: 13 }} onClick={() => cocher(memes, !tous)}>
+                          {tous ? 'Tout décocher' : '☑ Tout cocher'}
+                        </button>
+                      );
+                    })()}
+                </h2>
+              )}
+              <div className={peutCocher && x.coche_le ? 'carte sel' : 'carte'}>
+                {peutCocher && (
+                  <button
+                    type="button"
+                    className={x.coche_le ? 'case on' : 'case'}
+                    aria-pressed={!!x.coche_le}
+                    aria-label={`Moussa doit photographier ${nomDemande(x)}`}
+                    onClick={() => cocher([x], !x.coche_le)}
+                  >
+                    {x.coche_le && <Icone.coche />}
+                  </button>
+                )}
                 <Vignette chemin={toutes[0]} taille={110} onClick={() => (toutes.length ? setGrande({ chemins: toutes, i: 0 }) : setFiche(x))} />
                 <div className="corps">
                   <button type="button" className="ouvrir" onClick={() => setFiche(x)}>
@@ -244,6 +303,8 @@ export default function PhotosAPrendre({ chine = false }) {
                     ) : (
                       <span className="pastille p-orange">📸 À prendre{nChine ? ` · ${nChine} déjà` : ''}</span>
                     )}
+                    {peutCocher && !x.coche_le && <span className="pastille">Pas demandé à Moussa</span>}
+                    {peutCocher && x.coche_le && !x.notifie_le && <span className="pastille p-orange">Coché · pas encore envoyé</span>}
                     {nSite > 0 && <span className="pastille" style={{ background: '#fff4c2' }}>✨ {nSite} pour le site</span>}
                     <span className="pastille">{dateCourte(x.cree_le)}</span>
                   </div>
@@ -268,11 +329,16 @@ export default function PhotosAPrendre({ chine = false }) {
       )}
       {patron && !chine && (
         <div className="barre">
-          <div className="barre-in" style={{ display: 'flex', gap: 8 }}>
+          <div className="barre-in" style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            {aPrevenir.length > 0 && (
+              <button type="button" className="btn btn-rouge" style={{ flex: '1 1 100%' }} onClick={prevenirMoussa} disabled={envoi}>
+                {envoi ? 'Envoi…' : `📣 Envoyer à Moussa les ${aPrevenir.length} phare${aPrevenir.length > 1 ? 's' : ''} coché${aPrevenir.length > 1 ? 's' : ''}`}
+              </button>
+            )}
             <button type="button" className="btn" style={{ flex: 1 }} onClick={() => setImporter(true)}>
               📄 Importer un PDF
             </button>
-            <button type="button" className="btn btn-rouge" style={{ flex: 1 }} onClick={() => setFiche({})}>
+            <button type="button" className={aPrevenir.length ? 'btn' : 'btn btn-rouge'} style={{ flex: 1 }} onClick={() => setFiche({})}>
               📸 Nouvelle demande
             </button>
           </div>
@@ -346,7 +412,6 @@ function ImportPdf({ existantes, onFermer, onChange }) {
         if (r.error) throw r.error;
         ids.push(r.data.id);
       }
-      if (ids.length) appelFonction('notif-photos', { action: 'nouvelle', ids }).catch(() => {});
       onChange();
       onFermer();
     } catch (e) {
@@ -366,14 +431,14 @@ function ImportPdf({ existantes, onFermer, onChange }) {
           {erreur && <div className="bandeau erreur">{erreur}</div>}
           {phares?.length > 0 && (
             <button type="button" className="btn btn-rouge btn-plein" onClick={creer} disabled={!!occupe || !choix.size}>
-              {occupe || `📸 Envoyer ${choix.size} demande${choix.size > 1 ? 's' : ''} à Moussa`}
+              {occupe || `➕ Ajouter ${choix.size} phare${choix.size > 1 ? 's' : ''} à la liste`}
             </button>
           )}
         </>
       }
     >
       <div className="aide" style={{ marginTop: 0 }}>
-        Choisis un PDF « fiches phares » France Bumper : chaque phare devient une demande, avec ses photos, le modèle, les années, le côté et les références.
+        Choisis un PDF « fiches phares » France Bumper : chaque phare est ajouté à la liste avec ses photos, le modèle, les années, le côté et les références. Ensuite, coche ceux que Moussa doit photographier.
       </div>
       {!phares && (
         <>
@@ -507,7 +572,10 @@ function FicheDemande({ dem, chine, patron, onFermer, onChange }) {
       photos: x.photos
     };
     champs.vehicule = champs.marque || champs.modele ? nomDemande(champs) : x.vehicule.trim() || null;
-    const r = nouveau ? await supabase.from('demandes_photos').insert(champs).select('id').single() : await supabase.from('demandes_photos').update(champs).eq('id', x.id);
+    const maintenant = new Date().toISOString();
+    // Une demande faite à la main est tout de suite cochée et envoyée à Moussa
+    const r = nouveau
+      ? await supabase.from('demandes_photos').insert({ ...champs, coche_le: maintenant, notifie_le: maintenant }).select('id').single() : await supabase.from('demandes_photos').update(champs).eq('id', x.id);
     setOccupe('');
     if (r.error) return setErreur(r.error.message);
     if (nouveau && r.data?.id) appelFonction('notif-photos', { action: 'nouvelle', id: r.data.id }).catch(() => {});
