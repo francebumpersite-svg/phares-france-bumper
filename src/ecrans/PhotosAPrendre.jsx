@@ -9,13 +9,23 @@ import { Champ, Feuille, Icone, PhotoGrande, Segments, Vide, Vignette } from '..
 
 const mois = () => new Date().toISOString().slice(0, 7);
 
-// Envoie des photos tout de suite (pas de file d'attente) ; renvoie leurs chemins
+// Envoie des photos tout de suite (pas de file d'attente) ; renvoie leurs chemins.
+// Un PDF devient une photo par page (ex. fiche phare France Bumper).
+const estPdf = (f) => f.type === 'application/pdf' || /\.pdf$/i.test(f.name || '');
 async function envoyerPhotos(fichiers, dossier, max, qualite, onAvance) {
+  const blobs = [];
+  for (const f of fichiers) {
+    if (estPdf(f)) {
+      onAvance?.('Lecture du PDF…');
+      const { pagesPdf } = await import('../lib/smainFichier.js');
+      for (const pg of await pagesPdf(f, 30)) blobs.push(pg.blob);
+    } else blobs.push(f);
+  }
   const chemins = [];
   let i = 0;
-  for (const f of fichiers) {
-    onAvance?.(++i, fichiers.length);
-    const blob = await compresserPhoto(f, max, qualite);
+  for (const b of blobs) {
+    onAvance?.(`Envoi ${++i}/${blobs.length}…`);
+    const blob = b instanceof File ? await compresserPhoto(b, max, qualite) : b;
     const chemin = `${dossier}/${mois()}/${uid()}.jpg`;
     const { error } = await supabase.storage.from('photos').upload(chemin, blob, { contentType: 'image/jpeg' });
     if (error) throw error;
@@ -36,7 +46,7 @@ function AjouterPhotos({ libelle, onFichiers, occupe }) {
       <input
         ref={ref}
         type="file"
-        accept="image/*"
+        accept="image/*,application/pdf"
         multiple
         hidden
         onChange={(e) => {
@@ -224,7 +234,7 @@ function FicheDemande({ dem, chine, patron, onFermer, onChange }) {
   async function ajouterExemples(fichiers) {
     setErreur('');
     try {
-      const ch = await envoyerPhotos(fichiers, 'demandes-photos', 1600, 0.85, (i, n) => setOccupe(`Envoi ${i}/${n}…`));
+      const ch = await envoyerPhotos(fichiers, 'demandes-photos', 1600, 0.85, setOccupe);
       setX((v) => ({ ...v, photos: [...v.photos, ...ch] }));
     } catch (e) {
       setErreur(`Envoi impossible : ${e.message || e}`);
@@ -237,7 +247,7 @@ function FicheDemande({ dem, chine, patron, onFermer, onChange }) {
   async function ajouterPhotosChine(fichiers) {
     setErreur('');
     try {
-      const ch = await envoyerPhotos(fichiers, 'photos-site', 2400, 0.9, (i, n) => setOccupe(`Envoi ${i}/${n}…`));
+      const ch = await envoyerPhotos(fichiers, 'photos-site', 2400, 0.9, setOccupe);
       const photos_chine = [...(x.photos_chine || []), ...ch];
       const { error } = await supabase.from('demandes_photos').update({ photos_chine }).eq('id', x.id);
       if (error) throw error;
@@ -391,7 +401,7 @@ function FicheDemande({ dem, chine, patron, onFermer, onChange }) {
             onOuvrir={(i) => setGrande({ chemins: x.photos, i })}
             onRetirer={modifiable ? (c) => setX((v) => ({ ...v, photos: v.photos.filter((p) => p !== c) })) : null}
           />
-          {modifiable && <AjouterPhotos libelle="Ajouter des photos d’exemple" occupe={occupe} onFichiers={ajouterExemples} />}
+          {modifiable && <AjouterPhotos libelle="Ajouter des photos ou un PDF d’exemple" occupe={occupe} onFichiers={ajouterExemples} />}
           {!x.photos.length && !modifiable && <div className="details">Pas de photo d’exemple.</div>}
         </div>
 
