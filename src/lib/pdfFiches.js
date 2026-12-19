@@ -14,7 +14,7 @@ function titreModele(s) {
   // « SÉRIE 1 F70 » → « Série 1 F70 » (les codes de châssis restent en majuscules)
   return s
     .split(/\s+/)
-    .map((m) => (/\d/.test(m) || m.length <= 2 ? m : m.charAt(0) + m.slice(1).toLowerCase()))
+    .map((m) => (/\d/.test(m) || m.replace(/[^A-Za-zÀ-ÿ]/g, '').length <= 3 ? m : m.charAt(0) + m.slice(1).toLowerCase()))
     .join(' ');
 }
 
@@ -40,12 +40,21 @@ function lignesDePage(items) {
 }
 
 function lirePage(lignes) {
-  const i = lignes.findIndex((l) => /^\d{1,2}\s+(GAUCHE|DROIT)\b/i.test(l.texte));
+  // « 01 GAUCHE / Full LED… » ou « S4-01 GAUCHE / Full LED… »
+  const RE_COTE = /^(?:[A-Z0-9]{1,4}-)?(\d{1,2})\s+(GAUCHE|DROIT)\b\s*\/?\s*(.*)$/i;
+  const i = lignes.findIndex((l) => RE_COTE.test(l.texte));
   if (i < 1) return null;
-  const m = lignes[i].texte.match(/^(\d{1,2})\s+(GAUCHE|DROIT)\s*\/?\s*(.*)$/i);
-  // Ligne du véhicule : la ligne juste au-dessus des années (ex. « BMW SÉRIE 1 F70 »)
+  const m = lignes[i].texte.match(RE_COTE);
+  // Véhicule : les lignes entre « FRANCE BUMPER » et celle des années (ex. « BMW SÉRIE 4 » + « F32 / F33 / F36 — PHASE 1 »)
   const iAnnees = lignes.findIndex((l, k) => k < i && /\|/.test(l.texte) && /\d{2}\/\d{4}|\d{4}/.test(l.texte));
-  const vehicule = iAnnees > 0 ? lignes[iAnnees - 1].texte : lignes[i - 1].texte;
+  const iFb = lignes.findIndex((l) => /^FRANCE BUMPER$/i.test(l.texte));
+  const vehicule =
+    iAnnees > 0
+      ? lignes
+          .slice(iFb >= 0 && iFb < iAnnees - 1 ? iFb + 1 : iAnnees - 1, iAnnees)
+          .map((l) => l.texte)
+          .join(' ')
+      : lignes[i - 1].texte;
   const [marque, ...reste] = vehicule.split(/\s+/);
   const annees = iAnnees >= 0 ? lignes[iAnnees].texte.split('|')[0].trim() : '';
   // Références : valeurs sous les libellés, rangées par position
@@ -60,7 +69,7 @@ function lirePage(lignes) {
     }
   }
   // Exemplaire photographié (référence complète avec l'indice), utile pour la Chine
-  const notes = lignes.map((l) => l.texte).filter((t) => /^Exemplaire photographié/i.test(t));
+  const notes = lignes.map((l) => l.texte).filter((t) => /^(Exemplaire photographié|Étiquette)\s*:/i.test(t));
   return {
     numero: m[1],
     marque: !marque ? '' : marque.length <= 3 ? marque.toUpperCase() : marque.charAt(0) + marque.slice(1).toLowerCase(),
