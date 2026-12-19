@@ -11,6 +11,7 @@ import Peinture from './ecrans/Peinture.jsx';
 import ChiffreAffaires from './ecrans/ChiffreAffaires.jsx';
 import { Ruptures, MeilleuresVentes } from './ecrans/Shopify.jsx';
 import Nouveautes from './composants/Nouveautes.jsx';
+import { PartagePhotosSite } from './ecrans/PhotosAPrendre.jsx';
 import Dropshipping, { VueChine } from './ecrans/Dropshipping.jsx';
 import Retours from './ecrans/Retours.jsx';
 import Acomptes from './ecrans/Acomptes.jsx';
@@ -109,6 +110,7 @@ function Coque() {
   const [partage, setPartage] = useState(null);
   const [infoPartage, setInfoPartage] = useState('');
   const [forcerNouv, setForcerNouv] = useState(false);
+  const [partageSite, setPartageSite] = useState(null);
 
   const acces = !!profil?.acces_fournisseurs;
   const patron = role === 'admin' && !!profil?.est_patron;
@@ -228,6 +230,11 @@ function Coque() {
     if (!acces || !/[?&]partage=1/.test(window.location.search)) return;
     lirePartage().then((p) => p && setPartage(p));
   }, [acces]);
+  // Moussa : photos partagées vers l'appli (Android) → « Photos pour le site » d'une demande
+  useEffect(() => {
+    if (role !== 'chine' || !/[?&]partage=1/.test(window.location.search)) return;
+    lirePartage().then((p) => p?.fichiers?.length && setPartageSite(p.fichiers));
+  }, [role]);
   if (!pret) return <p style={{ padding: 16 }}>Chargement…</p>;
   if (!profil) {
     return (
@@ -279,6 +286,24 @@ function Coque() {
             setPartage(null);
             setInfoPartage(m);
             if (m) setOnglet('fournisseurs');
+          }}
+        />
+      )}
+      {partageSite && (
+        <PartagePhotosSite
+          fichiers={partageSite}
+          onFini={(m) => {
+            setPartageSite(null);
+            caches.delete('partage-recu').catch(() => {});
+            try {
+              window.history.replaceState(null, '', window.location.pathname);
+            } catch {
+              /* rien */
+            }
+            if (m) {
+              setInfoPartage(m);
+              window.dispatchEvent(new CustomEvent('ouvrir-onglet', { detail: 'photos' }));
+            }
           }}
         />
       )}

@@ -24,9 +24,9 @@ Deno.serve(async (req) => {
       if (!c?.vapid_public) return json({ erreur: "Notifications pas encore activées par le patron" }, 400);
       return json({ cle: c.vapid_public });
     }
-    if (!id || !["nouvelle", "faite"].includes(action)) return json({ erreur: "Demande manquante" }, 400);
+    if (!id || !["nouvelle", "faite", "site"].includes(action)) return json({ erreur: "Demande manquante" }, 400);
     if (action === "nouvelle" && moi.role !== "admin") return json({ erreur: "Accès refusé" }, 403);
-    if (action === "faite" && moi.role !== "chine") return json({ ok: true, ignore: true });
+    if ((action === "faite" || action === "site") && moi.role !== "chine") return json({ ok: true, ignore: true });
 
     const { data: dems } = await sb.from("demandes_photos").select("*").in("id", ids0.slice(0, 50));
     const dem = (dems ?? []).find((x) => x.id === id) ?? (dems ?? [])[0];
@@ -51,9 +51,13 @@ Deno.serve(async (req) => {
     } else {
       const { data: p } = await sb.from("profils").select("id").eq("est_patron", true).eq("actif", true);
       ids = (p ?? []).map((x) => x.id);
+      const nSite = (dem.photos_site ?? []).length;
       const n = (dem.photos_chine ?? []).length;
       message = {
-        titre: `📸 ${moi.nom || "Moussa"} a mis ${n} photo${n > 1 ? "s" : ""}`,
+        titre:
+          action === "site"
+            ? `✨ ${moi.nom || "Moussa"} : ${nSite} photo${nSite > 1 ? "s" : ""} pour le site`
+            : `📸 ${moi.nom || "Moussa"} a mis ${n + nSite} photo${n + nSite > 1 ? "s" : ""}${nSite ? ` (dont ${nSite} pour le site)` : ""}`,
         corps: `${titre}${dem.note_chine ? `\n${dem.note_chine}` : ""}`,
         url: "./",
         onglet: "photos",

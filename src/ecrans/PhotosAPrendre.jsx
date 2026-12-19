@@ -206,7 +206,8 @@ export default function PhotosAPrendre({ chine = false }) {
         {vues.map((x, i) => {
           const avant = vues[i - 1];
           const nouveauModele = !avant || avant.marque !== x.marque || avant.modele !== x.modele;
-          const toutes = [...(x.photos_chine || []), ...(x.photos || [])];
+          const nSite = x.photos_site?.length || 0;
+          const toutes = [...(x.photos_site || []), ...(x.photos_chine || []), ...(x.photos || [])];
           const nChine = x.photos_chine?.length || 0;
           return (
             <div key={x.id} style={{ display: 'contents' }}>
@@ -243,6 +244,7 @@ export default function PhotosAPrendre({ chine = false }) {
                     ) : (
                       <span className="pastille p-orange">📸 À prendre{nChine ? ` · ${nChine} déjà` : ''}</span>
                     )}
+                    {nSite > 0 && <span className="pastille" style={{ background: '#fff4c2' }}>✨ {nSite} pour le site</span>}
                     <span className="pastille">{dateCourte(x.cree_le)}</span>
                   </div>
                   {toutes.length > 1 && (
@@ -250,7 +252,7 @@ export default function PhotosAPrendre({ chine = false }) {
                       {toutes.map((c, k) => (
                         <button key={c} type="button" className="mini-photo" onClick={() => setGrande({ chemins: toutes, i: k })} aria-label={`Photo ${k + 1}`}>
                           <img src={urlPhoto(c)} alt="" loading="lazy" />
-                          {k < nChine && <span>Moussa</span>}
+                          {k < nSite ? <span>Site</span> : k < nSite + nChine ? <span>Moussa</span> : null}
                         </button>
                       ))}
                     </div>
@@ -440,7 +442,7 @@ function FicheDemande({ dem, chine, patron, onFermer, onChange }) {
   const d = useDonnees();
   const nouveau = !dem.id;
   const [x, setX] = useState(() => {
-    const v = { vehicule: '', marque: '', modele: '', annees: '', cote: '', type_eclairage: '', ref: '', description: '', photos: [], photos_chine: [], note_chine: '', ...dem };
+    const v = { vehicule: '', marque: '', modele: '', annees: '', cote: '', type_eclairage: '', ref: '', description: '', photos: [], photos_chine: [], photos_site: [], note_chine: '', ...dem };
     for (const k of ['vehicule', 'marque', 'modele', 'annees', 'cote', 'type_eclairage', 'ref', 'description', 'note_chine']) v[k] = v[k] || '';
     return v;
   });
@@ -462,16 +464,19 @@ function FicheDemande({ dem, chine, patron, onFermer, onChange }) {
     }
   }
 
-  // Photos de Moussa : grande qualité (pour le site), enregistrées tout de suite dans la demande
-  async function ajouterPhotosChine(fichiers) {
+  // Photos de Moussa (photos_chine) et photos retouchées pour le site (photos_site) : grande qualité,
+  // enregistrées tout de suite dans la demande
+  async function ajouterPhotos(col, fichiers) {
     setErreur('');
     try {
-      const ch = await envoyerPhotos(fichiers, 'photos-site', 2400, 0.9, setOccupe);
-      const photos_chine = [...(x.photos_chine || []), ...ch];
-      const { error } = await supabase.from('demandes_photos').update({ photos_chine }).eq('id', x.id);
+      const ch = await envoyerPhotos(fichiers, 'photos-site', col === 'photos_site' ? 3000 : 2400, col === 'photos_site' ? 0.92 : 0.9, setOccupe);
+      const liste = [...(x[col] || []), ...ch];
+      const { error } = await supabase.from('demandes_photos').update({ [col]: liste }).eq('id', x.id);
       if (error) throw error;
-      setX((v) => ({ ...v, photos_chine }));
+      setX((v) => ({ ...v, [col]: liste }));
       onChange();
+      // Photos pour le site ajoutées après coup : on prévient le patron
+      if (col === 'photos_site' && chine && x.statut === 'fait') appelFonction('notif-photos', { action: 'site', id: x.id }).catch(() => {});
     } catch (e) {
       setErreur(`Envoi impossible : ${e.message || e}`);
     } finally {
@@ -479,11 +484,11 @@ function FicheDemande({ dem, chine, patron, onFermer, onChange }) {
     }
   }
 
-  async function retirerPhotoChine(c) {
-    const photos_chine = (x.photos_chine || []).filter((p) => p !== c);
-    const { error } = await supabase.from('demandes_photos').update({ photos_chine }).eq('id', x.id);
+  async function retirerPhoto(col, c) {
+    const liste = (x[col] || []).filter((p) => p !== c);
+    const { error } = await supabase.from('demandes_photos').update({ [col]: liste }).eq('id', x.id);
     if (error) return setErreur(error.message);
-    setX((v) => ({ ...v, photos_chine }));
+    setX((v) => ({ ...v, [col]: liste }));
     onChange();
   }
 
@@ -511,7 +516,7 @@ function FicheDemande({ dem, chine, patron, onFermer, onChange }) {
   }
 
   async function terminer() {
-    if (!x.photos_chine?.length) return setErreur('Ajoute au moins une photo.');
+    if (!x.photos_chine?.length && !x.photos_site?.length) return setErreur('Ajoute au moins une photo.');
     setOccupe('Envoi…');
     const { error } = await supabase
       .from('demandes_photos')
@@ -540,7 +545,7 @@ function FicheDemande({ dem, chine, patron, onFermer, onChange }) {
   }
 
   // Le patron récupère les photos de Moussa dans son téléphone (iPhone : « Enregistrer les images »)
-  async function enregistrerTelephone() {
+  async function enregistrerTelephone(chemins, suffixe = '') {
     setErreur('');
     setOccupe('Préparation des photos…');
     try {
@@ -549,10 +554,10 @@ function FicheDemande({ dem, chine, patron, onFermer, onChange }) {
         .replace(/^-|-$/g, '');
       const fichiers = [];
       let i = 0;
-      for (const c of x.photos_chine) {
+      for (const c of chemins) {
         const r = await fetch(urlPhoto(c));
         const b = await r.blob();
-        fichiers.push(new File([b], `${nom}-${++i}.jpg`, { type: 'image/jpeg' }));
+        fichiers.push(new File([b], `${nom}${suffixe}-${++i}.jpg`, { type: 'image/jpeg' }));
       }
       if (navigator.canShare?.({ files: fichiers })) {
         try {
@@ -586,7 +591,7 @@ function FicheDemande({ dem, chine, patron, onFermer, onChange }) {
         </button>
       )}
       {chine && x.statut === 'a_faire' && (
-        <button type="button" className="btn btn-rouge btn-plein" onClick={terminer} disabled={!!occupe || !x.photos_chine?.length}>
+        <button type="button" className="btn btn-rouge btn-plein" onClick={terminer} disabled={!!occupe || (!x.photos_chine?.length && !x.photos_site?.length)}>
           {occupe || '✅ Photos prises, prévenir le patron'}
         </button>
       )}
@@ -654,11 +659,11 @@ function FicheDemande({ dem, chine, patron, onFermer, onChange }) {
             <Grille
               chemins={x.photos_chine || []}
               onOuvrir={(i) => setGrande({ chemins: x.photos_chine, i })}
-              onRetirer={chine && x.statut === 'a_faire' ? retirerPhotoChine : null}
+              onRetirer={chine && x.statut === 'a_faire' ? (c) => retirerPhoto('photos_chine', c) : null}
             />
             {chine && x.statut === 'a_faire' && (
               <>
-                <AjouterPhotos libelle="📷 Ajouter mes photos" occupe={occupe} onFichiers={ajouterPhotosChine} />
+                <AjouterPhotos libelle="📷 Ajouter mes photos" occupe={occupe} onFichiers={(f) => ajouterPhotos('photos_chine', f)} />
                 <Champ label="Message pour le patron (facultatif)">
                   <textarea value={x.note_chine || ''} onChange={(e) => setX((v) => ({ ...v, note_chine: e.target.value }))} rows={2} />
                 </Champ>
@@ -667,8 +672,30 @@ function FicheDemande({ dem, chine, patron, onFermer, onChange }) {
             {!chine && !x.photos_chine?.length && <div className="details">Moussa n’a pas encore mis de photo.</div>}
             {x.note_chine && !(chine && x.statut === 'a_faire') && <div className="details">Message : {x.note_chine}</div>}
             {!chine && x.photos_chine?.length > 0 && (
-              <button type="button" className="btn btn-rouge" style={{ width: '100%' }} onClick={enregistrerTelephone} disabled={!!occupe}>
+              <button type="button" className="btn" style={{ width: '100%' }} onClick={() => enregistrerTelephone(x.photos_chine)} disabled={!!occupe}>
                 {occupe || `📥 Enregistrer les ${x.photos_chine.length} photo${x.photos_chine.length > 1 ? 's' : ''} dans mon téléphone`}
+              </button>
+            )}
+          </div>
+        )}
+
+        {!nouveau && (
+          <div className="bloc" style={{ borderColor: '#f0c419' }}>
+            <h4>✨ Photos pour le site ({x.photos_site?.length || 0})</h4>
+            <div className="details" style={{ marginTop: 0 }}>
+              {chine
+                ? 'Tes photos retouchées (ex. avec ChatGPT), prêtes à mettre sur le site. Enregistre-les d’abord dans tes Photos, puis ajoute-les ici.'
+                : 'Photos retouchées par Moussa, prêtes à mettre sur le site.'}
+            </div>
+            <Grille
+              chemins={x.photos_site || []}
+              onOuvrir={(i) => setGrande({ chemins: x.photos_site, i })}
+              onRetirer={chine || patron ? (c) => retirerPhoto('photos_site', c) : null}
+            />
+            {(chine || patron) && <AjouterPhotos libelle="✨ Ajouter les photos pour le site" occupe={occupe} onFichiers={(f) => ajouterPhotos('photos_site', f)} />}
+            {!chine && x.photos_site?.length > 0 && (
+              <button type="button" className="btn btn-rouge" style={{ width: '100%' }} onClick={() => enregistrerTelephone(x.photos_site, '-site')} disabled={!!occupe}>
+                {occupe || `📥 Enregistrer les ${x.photos_site.length} photo${x.photos_site.length > 1 ? 's' : ''} pour le site dans mon téléphone`}
               </button>
             )}
           </div>
@@ -688,6 +715,71 @@ function FicheDemande({ dem, chine, patron, onFermer, onChange }) {
         )}
       </div>
       {grande && <PhotoGrande chemins={grande.chemins} depart={grande.i} onFermer={() => setGrande(null)} />}
+    </Feuille>
+  );
+}
+
+// Android : photos partagées vers l'appli (ex. depuis ChatGPT) → Moussa choisit la demande, elles vont dans « Photos pour le site »
+export function PartagePhotosSite({ fichiers, onFini }) {
+  const [lignes, setLignes] = useState(null);
+  const [occupe, setOccupe] = useState('');
+  const [erreur, setErreur] = useState('');
+  const images = fichiers.filter((f) => (f.type || '').startsWith('image/'));
+  const [apercus] = useState(() => images.map((f) => URL.createObjectURL(f)));
+  useEffect(() => {
+    supabase
+      .from('demandes_photos')
+      .select('*')
+      .order('cree_le', { ascending: false })
+      .limit(500)
+      .then(({ data }) => setLignes(trierParModele((data || []).map((x) => ({ ...x, modele: x.modele || x.vehicule || '', created_at: x.cree_le })))));
+    return () => apercus.forEach((u) => URL.revokeObjectURL(u));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  async function mettreDans(x) {
+    setErreur('');
+    try {
+      const ch = await envoyerPhotos(images, 'photos-site', 3000, 0.92, setOccupe);
+      const liste = [...(x.photos_site || []), ...ch];
+      const { error } = await supabase.from('demandes_photos').update({ photos_site: liste }).eq('id', x.id);
+      if (error) throw error;
+      if (x.statut === 'fait') appelFonction('notif-photos', { action: 'site', id: x.id }).catch(() => {});
+      onFini(`✨ ${ch.length} photo${ch.length > 1 ? 's' : ''} ajoutée${ch.length > 1 ? 's' : ''} pour le site : ${nomDemande(x)}`);
+    } catch (e) {
+      setErreur(`Envoi impossible : ${e.message || e}`);
+    } finally {
+      setOccupe('');
+    }
+  }
+
+  return (
+    <Feuille titre="✨ Photos pour le site" onFermer={() => onFini('')} pied={erreur ? <div className="bandeau erreur">{erreur}</div> : null}>
+      <div style={{ display: 'flex', gap: 6, overflowX: 'auto', marginBottom: 10 }}>
+        {apercus.map((u) => (
+          <img key={u} src={u} alt="" style={{ width: 84, height: 84, objectFit: 'contain', background: '#fff', borderRadius: 8, border: '1px solid var(--ligne)' }} />
+        ))}
+      </div>
+      {!images.length && <Vide titre="Aucune photo" texte="Partage des photos (pas un autre type de fichier)." />}
+      {images.length > 0 && (
+        <>
+          <div className="aide" style={{ marginTop: 0 }}>
+            {occupe || `Appuie sur le phare où mettre ces ${images.length} photo${images.length > 1 ? 's' : ''} :`}
+          </div>
+          {lignes === null && <p className="details">Chargement…</p>}
+          <div className="liste">
+            {(lignes || []).map((x) => (
+              <button type="button" className="carte" key={x.id} disabled={!!occupe} onClick={() => mettreDans(x)}>
+                <Vignette chemin={x.photos_site?.[0] || x.photos_chine?.[0] || x.photos?.[0]} taille={64} />
+                <span className="corps">
+                  <span className="titre" style={{ display: 'block' }}>{nomDemande(x)}</span>
+                  {x.ref && <span className="ref" style={{ display: 'block' }}>Réf. {x.ref}</span>}
+                </span>
+              </button>
+            ))}
+          </div>
+        </>
+      )}
     </Feuille>
   );
 }
