@@ -34,7 +34,10 @@ export default function ImportPdfPhares({ onFermer }) {
   // Phare déjà dans la base (même référence) : on le met juste dans Commande phare, sans doublon
   const existant = (p) => {
     const cles = [p.ref, p.ref_catalogue].map(cleRef).filter((c) => c.length >= 6);
-    return d.phares.find((x) => String(x.ref_oe || '').split(/\s*\/\s*/).some((r) => cles.includes(cleRef(r))) && (!x.cote || x.cote === p.cote));
+    // seulement les phares visibles dans Commande phare (Base Chine ou Base 2)
+    return d.phares.find(
+      (x) => (x.base2 || x.chine !== false) && String(x.ref_oe || '').split(/\s*\/\s*/).some((r) => cles.includes(cleRef(r))) && (!x.cote || x.cote === p.cote)
+    );
   };
 
   useEffect(() => () => apercus.forEach((u) => u && URL.revokeObjectURL(u)), [apercus]);
@@ -63,7 +66,7 @@ export default function ImportPdfPhares({ onFermer }) {
       for (const p of liste) {
         n++;
         const deja = existant(p);
-        if (deja) {
+        if (deja && deja.photos?.length) {
           setOccupe(`Phare ${n}/${liste.length}…`);
           await d.majPhares([deja.id], { en_commande: true, quantite: deja.en_commande ? deja.quantite || 1 : 1 });
           continue;
@@ -77,6 +80,10 @@ export default function ImportPdfPhares({ onFermer }) {
           photos.push(chemin);
         }
         const refs = [...new Set([p.ref_catalogue, p.ref].filter(Boolean))];
+        if (deja) {
+          await d.majPhares([deja.id], { en_commande: true, quantite: deja.en_commande ? deja.quantite || 1 : 1, photos });
+          continue;
+        }
         await d.enregistrerPhare({
           marque: p.marque,
           modele: p.modele,
