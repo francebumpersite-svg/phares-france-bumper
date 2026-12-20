@@ -10,11 +10,13 @@ const mois = () => new Date().toISOString().slice(0, 7);
 const pause = (ms) => new Promise((ok) => setTimeout(ok, ms));
 
 // Envoi d'une photo avec 3 nouvelles tentatives (réseau instable, erreurs 5xx)
-async function envoyer(chemin, blob) {
+// (nouveau nom à chaque essai : un envoi coupé a pu arriver quand même)
+async function envoyer(blob) {
   let derniere;
   for (let essai = 0; essai < 4; essai++) {
-    const { error } = await supabase.storage.from('photos').upload(chemin, blob, { contentType: 'image/jpeg', upsert: true });
-    if (!error) return;
+    const chemin = `phares/${mois()}/${uid()}.jpg`;
+    const { error } = await supabase.storage.from('photos').upload(chemin, blob, { contentType: 'image/jpeg' });
+    if (!error) return chemin;
     derniere = error;
     await pause(2000 * (essai + 1));
   }
@@ -75,9 +77,7 @@ export default function ImportPdfPhares({ onFermer }) {
         let k = 0;
         for (const b of p.images) {
           setOccupe(`Phare ${n}/${liste.length} · photo ${++k}/${p.images.length}…`);
-          const chemin = `phares/${mois()}/${uid()}.jpg`;
-          await envoyer(chemin, b);
-          photos.push(chemin);
+          photos.push(await envoyer(b));
         }
         const refs = [...new Set([p.ref_catalogue, p.ref].filter(Boolean))];
         if (deja) {

@@ -48,10 +48,11 @@ async function envoyerPhotos(fichiers, dossier, max, qualite, onAvance) {
   for (const b of blobs) {
     onAvance?.(`Envoi ${++i}/${blobs.length}…`);
     const blob = b instanceof File ? await compresserPhoto(b, max, qualite) : b;
-    const chemin = `${dossier}/${mois()}/${uid()}.jpg`;
+    let chemin;
     let error = null;
     for (let essai = 0; essai < 4; essai++) {
-      ({ error } = await supabase.storage.from('photos').upload(chemin, blob, { contentType: 'image/jpeg', upsert: true }));
+      chemin = `${dossier}/${mois()}/${uid()}.jpg`;
+      ({ error } = await supabase.storage.from('photos').upload(chemin, blob, { contentType: 'image/jpeg' }));
       if (!error) break;
       await new Promise((ok) => setTimeout(ok, 2000 * (essai + 1)));
     }
@@ -397,10 +398,11 @@ function ImportPdf({ existantes, onFermer, onChange }) {
         let k = 0;
         for (const b of p.images) {
           setOccupe(`Phare ${n}/${liste.length} · photo ${++k}/${p.images.length}…`);
-          const chemin = `demandes-photos/${mois()}/${uid()}.jpg`;
+          let chemin;
           let error = null;
           for (let essai = 0; essai < 4; essai++) {
-            ({ error } = await supabase.storage.from('photos').upload(chemin, b, { contentType: 'image/jpeg', upsert: true }));
+            chemin = `demandes-photos/${mois()}/${uid()}.jpg`;
+            ({ error } = await supabase.storage.from('photos').upload(chemin, b, { contentType: 'image/jpeg' }));
             if (!error) break;
             await new Promise((ok) => setTimeout(ok, 2000 * (essai + 1)));
           }
