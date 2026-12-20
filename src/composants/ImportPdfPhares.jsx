@@ -68,7 +68,7 @@ export default function ImportPdfPhares({ onFermer }) {
         await d.enregistrerPhare({
           marque: p.marque,
           modele: p.modele,
-          annees: p.annees || null,
+          annees: p.annees ? p.annees.charAt(0).toUpperCase() + p.annees.slice(1) : null,
           cote: p.cote,
           position: 'avant',
           type_eclairage: p.type_eclairage || null,
