@@ -39,11 +39,72 @@ function lignesDePage(items) {
   return lignes;
 }
 
+// 2e format : « Audi Q3 II F3 ............ GAUCHE », puis « À partir de 11/2018 • génération F3 »,
+// puis « RÉFÉRENCE CATALOGUE | OPTION / VERSION » et les valeurs dessous
+function lirePageB(lignes) {
+  const i = lignes.findIndex((l) => l.mots.length >= 2 && /^(GAUCHE|DROIT)$/i.test(l.mots[l.mots.length - 1].s) && /[A-Za-z]/.test(l.mots[0].s));
+  if (i < 0) return null;
+  const vehicule = lignes[i].mots
+    .slice(0, -1)
+    .map((m) => m.s)
+    .join(' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const cote = /gauche/i.test(lignes[i].mots[lignes[i].mots.length - 1].s) ? 'gauche' : 'droit';
+  const [marque, ...reste] = vehicule.split(/\s+/);
+  // Ligne des années : morceaux séparés par « • » (phase / restylage / dates)
+  const parts = (lignes[i + 1]?.texte || '').split('•').map((x) => x.trim()).filter(Boolean);
+  const estDate = (t) => /\d{4}/.test(t);
+  const phase = parts.filter((t) => !estDate(t) && /phase|restyl|lci/i.test(t)).join(' ');
+  const annees = parts.filter(estDate).join(' • ');
+  // Références et version, rangées sous leurs libellés (colonne de gauche = référence, de droite = version)
+  const refs = {};
+  const notes = [];
+  const iLab = lignes.findIndex((l) => /^RÉFÉRENCE/i.test(l.texte) && /OPTION|VERSION/i.test(l.texte));
+  if (iLab >= 0) {
+    const labs = lignes[iLab].mots;
+    const xRef = labs[0].x;
+    const xOpt = (labs.find((m) => /OPTION|VERSION/i.test(m.s)) || labs[labs.length - 1]).x;
+    const colRef = [];
+    const colOpt = [];
+    for (let k = iLab + 1; k < Math.min(lignes.length, iLab + 8); k++) {
+      if (/^(FACE|ÉTIQUETTE|ARRIÈRE)/i.test(lignes[k].texte)) break;
+      const g = [];
+      const dr = [];
+      for (const v of lignes[k].mots) (Math.abs(v.x - xOpt) < Math.abs(v.x - xRef) ? dr : g).push(v.s);
+      if (g.length) colRef.push(g.join(' ').replace(/\s+/g, ' ').trim());
+      if (dr.length) colOpt.push(dr.join(' ').replace(/\s+/g, ' ').trim());
+    }
+    for (const t of colRef) {
+      const m2 = t.match(/^Sur la pièce\s*:\s*(.+)$/i);
+      if (m2) refs.ref_piece = m2[1].trim();
+      else if (!refs.ref) refs.ref = t;
+      else notes.push(t);
+    }
+    refs.option = colOpt[0] || '';
+    notes.push(...colOpt.slice(1));
+  }
+  const typeRef = lignes[iLab]?.texte || '';
+  const ref = refs.ref || '';
+  return {
+    numero: cote,
+    marque: !marque ? '' : marque.length <= 3 ? marque.toUpperCase() : marque.charAt(0).toUpperCase() + marque.slice(1),
+    marqueBrute: marque || '',
+    modele: [reste.join(' '), phase ? phase.charAt(0).toUpperCase() + phase.slice(1) : ''].filter(Boolean).join(' · '),
+    annees,
+    cote,
+    type_eclairage: (refs.option || '').trim(),
+    ref: /CATALOGUE/i.test(typeRef) && refs.ref_piece ? refs.ref_piece.replace(/-\d{2}$/, '') : ref,
+    ref_catalogue: /CATALOGUE/i.test(typeRef) ? ref : '',
+    notes: [...notes, refs.ref_piece ? `Sur la pièce : ${refs.ref_piece}` : ''].filter(Boolean)
+  };
+}
+
 function lirePage(lignes) {
   // « 01 GAUCHE / Full LED… » ou « S4-01 GAUCHE / Full LED… »
   const RE_COTE = /^(?:[A-Z0-9]{1,4}-)?(\d{1,2})\s+(GAUCHE|DROIT)\b\s*\/?\s*(.*)$/i;
   const i = lignes.findIndex((l) => RE_COTE.test(l.texte));
-  if (i < 1) return null;
+  if (i < 1) return lirePageB(lignes);
   const m = lignes[i].texte.match(RE_COTE);
   // Véhicule : les lignes entre « FRANCE BUMPER » et celle des années (ex. « BMW SÉRIE 4 » + « F32 / F33 / F36 — PHASE 1 »)
   const iAnnees = lignes.findIndex((l, k) => k < i && /\|/.test(l.texte) && /\d{2}\/\d{4}|\d{4}/.test(l.texte));
@@ -128,10 +189,13 @@ export async function lireFichesPdf(fichier, onAvance) {
     const page = await doc.getPage(n);
     const info = lirePage(lignesDePage((await page.getTextContent()).items));
     if (!info) continue;
-    const cle = [info.marqueBrute, info.modele, info.annees, info.numero, info.cote, info.type_eclairage].join('|');
+    const cle = [info.marqueBrute, info.modele, info.annees, info.numero, info.cote].join('|');
     let ph = phares.find((p) => p.cle === cle);
     if (!ph) phares.push((ph = { cle, ...info, pages: [], images: [], vus: new Set() }));
-    else ph.notes = [...new Set([...ph.notes, ...info.notes])];
+    else {
+      ph.notes = [...new Set([...ph.notes, ...info.notes])];
+      for (const k of ['type_eclairage', 'ref', 'ref_catalogue', 'option']) if (!ph[k] && info[k]) ph[k] = info[k];
+    }
     ph.pages.push(n);
     const ops = await page.getOperatorList();
     const O = pdfjs.OPS;

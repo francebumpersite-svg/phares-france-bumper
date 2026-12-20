@@ -4,6 +4,7 @@ import { supabase } from '../lib/supabase.js';
 import { libelleCote, margeMarche, niveauMarge, nombre, normaliser, qte, refListe } from '../lib/outils.js';
 import { DeuxMontants, FicheCommande } from './Acomptes.jsx';
 import Corbeille from '../composants/Corbeille.jsx';
+import ImportPdfPhares from '../composants/ImportPdfPhares.jsx';
 import { BarreFiltres, Champ, ChampRefs, Feuille, Interrupteur, Segments, Vide, Vignette, useFiltres } from '../composants/ui.jsx';
 import FichePhare, { CartePhare } from './FichePhare.jsx';
 
@@ -54,6 +55,7 @@ export default function Base({ mode }) {
   const filtre = useFiltres(phares);
   const [fiche, setFiche] = useState(null);
   const [coller, setColler] = useState(false);
+  const [importPdf, setImportPdf] = useState(false);
   const [selection, setSelection] = useState(new Set());
   const [limite, setLimite] = useState(80);
   const [partage, setPartage] = useState('');
@@ -406,9 +408,16 @@ export default function Base({ mode }) {
                 )}
               </div>
             ) : mode === 'commande' ? (
-              <div className="details" style={{ textAlign: 'center' }}>
-                Coche un phare pour le retirer de la commande (il reste dans Base 2).
-              </div>
+              <>
+                {d.profil?.role === 'admin' && (
+                  <button type="button" className="btn" style={{ width: '100%', marginBottom: 6 }} onClick={() => setImportPdf(true)}>
+                    📄 Importer un PDF de phares
+                  </button>
+                )}
+                <div className="details" style={{ textAlign: 'center' }}>
+                  Coche un phare pour le retirer de la commande (il reste dans Base 2).
+                </div>
+              </>
             ) : (
               <div className="deux">
                 <button
@@ -472,6 +481,7 @@ export default function Base({ mode }) {
         />
       )}
       {fiche && <FichePhare phare={fiche.phare} initial={fiche.initial} onFermer={() => setFiche(null)} />}
+      {importPdf && <ImportPdfPhares onFermer={() => setImportPdf(false)} />}
       {coller && <CollerListe onFermer={() => setColler(false)} nonCompatible={mode === 'non_compatibles'} base2={mode === 'base2'} />}
     </>
   );
