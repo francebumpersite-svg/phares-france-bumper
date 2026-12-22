@@ -259,6 +259,87 @@ async function imageEnJpeg(o) {
   return new Promise((ok) => c.toBlob(ok, 'image/jpeg', 0.88));
 }
 
+// Partie visible des images : le PDF peut contenir une photo entière (ex. la paire de phares)
+// dont seule une partie est montrée (rognée par un cadre). On suit les transformations et les
+// rognages pour connaître la zone réellement affichée de chaque image.
+const mul = (m, n) => [
+  m[0] * n[0] + m[2] * n[1],
+  m[1] * n[0] + m[3] * n[1],
+  m[0] * n[2] + m[2] * n[3],
+  m[1] * n[2] + m[3] * n[3],
+  m[0] * n[4] + m[2] * n[5] + m[4],
+  m[1] * n[4] + m[3] * n[5] + m[5]
+];
+function boite(m, x0, y0, x1, y1) {
+  const pts = [
+    [x0, y0],
+    [x1, y0],
+    [x0, y1],
+    [x1, y1]
+  ].map(([x, y]) => [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]]);
+  const xs = pts.map((p) => p[0]);
+  const ys = pts.map((p) => p[1]);
+  return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
+}
+const inter = (a, b) => (!a ? b : !b ? a : [Math.max(a[0], b[0]), Math.max(a[1], b[1]), Math.min(a[2], b[2]), Math.min(a[3], b[3])]);
+
+function imagesAffichees(ops, O) {
+  let etat = { m: [1, 0, 0, 1, 0, 0], clip: null };
+  const pile = [];
+  let clipEnAttente = false;
+  const res = [];
+  for (let k = 0; k < ops.fnArray.length; k++) {
+    const f = ops.fnArray[k];
+    const a = ops.argsArray[k];
+    if (f === O.save) pile.push({ ...etat });
+    else if (f === O.restore) etat = pile.pop() || etat;
+    else if (f === O.transform) etat = { ...etat, m: mul(etat.m, a) };
+    else if (f === O.clip || f === O.eoClip) clipEnAttente = true;
+    else if (f === O.constructPath) {
+      const mm = a?.[2];
+      if (clipEnAttente && mm && mm.length >= 4) etat = { ...etat, clip: inter(etat.clip, boite(etat.m, mm[0], mm[1], mm[2], mm[3])) };
+      clipEnAttente = false;
+    } else if (f === O.endPath) clipEnAttente = false;
+    else if (f === O.paintImageXObject) {
+      const entiere = boite(etat.m, 0, 0, 1, 1);
+      const vue = inter(etat.clip, entiere);
+      if (vue[2] - vue[0] < 1 || vue[3] - vue[1] < 1) continue;
+      const aire = (r) => (r[2] - r[0]) * (r[3] - r[1]);
+      res.push({ nom: a[0], vue, rognee: aire(vue) < aire(entiere) * 0.97 });
+    }
+  }
+  return res;
+}
+
+function nouveauCanvas(w, h) {
+  if (typeof document !== 'undefined') {
+    const c = document.createElement('canvas');
+    c.width = w;
+    c.height = h;
+    return c;
+  }
+  return new OffscreenCanvas(w, h);
+}
+const enJpeg = (c) => (c.convertToBlob ? c.convertToBlob({ type: 'image/jpeg', quality: 0.88 }) : new Promise((ok) => c.toBlob(ok, 'image/jpeg', 0.88)));
+
+// Zone visible d'une image rognée : on dessine la page et on découpe la zone
+async function decoupe(rendu, vue) {
+  const [x0, y0] = rendu.viewport.convertToViewportPoint(vue[0], vue[1]);
+  const [x1, y1] = rendu.viewport.convertToViewportPoint(vue[2], vue[3]);
+  const sx = Math.max(0, Math.floor(Math.min(x0, x1)));
+  const sy = Math.max(0, Math.floor(Math.min(y0, y1)));
+  const w = Math.min(rendu.canvas.width - sx, Math.ceil(Math.abs(x1 - x0)));
+  const h = Math.min(rendu.canvas.height - sy, Math.ceil(Math.abs(y1 - y0)));
+  if (w < 2 || h < 2) return null;
+  const r = Math.min(1, MAX / Math.max(w, h));
+  const c = nouveauCanvas(Math.round(w * r), Math.round(h * r));
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(0, 0, c.width, c.height);
+  ctx.drawImage(rendu.canvas, sx, sy, w, h, 0, 0, c.width, c.height);
+  return enJpeg(c);
+}
+
 export async function lireFichesPdf(fichier, onAvance) {
   const pdfjs = await import('pdfjs-dist');
   const worker = (await import('pdfjs-dist/build/pdf.worker.min.mjs?url')).default;
@@ -281,15 +362,29 @@ export async function lireFichesPdf(fichier, onAvance) {
     ph.pages.push(n);
     const ops = await page.getOperatorList();
     const O = pdfjs.OPS;
-    for (let k = 0; k < ops.fnArray.length; k++) {
-      if (ops.fnArray[k] !== O.paintImageXObject) continue;
-      const nom = ops.argsArray[k][0];
-      if (ph.vus.has(`${n}:${nom}`)) continue;
-      ph.vus.add(`${n}:${nom}`);
-      const objs = String(nom).startsWith('g_') ? page.commonObjs : page.objs;
-      const o = await new Promise((ok) => objs.get(nom, ok));
-      if (!o || o.width < 200 || o.height < 150) continue;
-      const blob = await imageEnJpeg(o);
+    let rendu = null;
+    for (const im of imagesAffichees(ops, O)) {
+      // zone affichée trop petite (logo, pictogramme) : ignorée
+      if (im.vue[2] - im.vue[0] < 60 || im.vue[3] - im.vue[1] < 45) continue;
+      const cle = `${n}:${im.nom}:${im.vue.map(Math.round).join(',')}`;
+      if (ph.vus.has(cle)) continue;
+      ph.vus.add(cle);
+      let blob = null;
+      if (im.rognee) {
+        if (!rendu) {
+          // page dessinée une fois, assez grande pour garder des photos nettes
+          const viewport = page.getViewport({ scale: 3 });
+          const canvas = nouveauCanvas(Math.ceil(viewport.width), Math.ceil(viewport.height));
+          await page.render({ canvasContext: canvas.getContext('2d'), canvas, viewport }).promise;
+          rendu = { canvas, viewport };
+        }
+        blob = await decoupe(rendu, im.vue);
+      } else {
+        const objs = String(im.nom).startsWith('g_') ? page.commonObjs : page.objs;
+        const o = await new Promise((ok) => objs.get(im.nom, ok));
+        if (!o || o.width < 200 || o.height < 150) continue;
+        blob = await imageEnJpeg(o);
+      }
       if (blob) ph.images.push(blob);
     }
   }
