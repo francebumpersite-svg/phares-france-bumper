@@ -354,6 +354,20 @@ export function DonneesProvider({ session, children }) {
         await ajouterOps([{ k: 'delete', table: 'fournisseurs', id }]);
       },
 
+      // Prix d'achat changé par Moussa (rôle chine) ou l'admin depuis Commande phare :
+      // seulement ¥, € et prix selon la version (jamais fournisseur, lien, vente ni marché)
+      async majPrixAchat(phareId, { prix_achat_rmb, prix_achat, prix_achat_variantes }) {
+        const args = { p_phare_id: phareId, p_prix_achat_rmb: prix_achat_rmb, p_prix_achat: prix_achat, p_prix_achat_variantes: prix_achat_variantes || null };
+        const { error } = await supabase.rpc('chine_maj_prix', args);
+        if (error) throw error;
+        modifierLocal((x) => {
+          const avant = x.prive?.[phareId] || { phare_id: phareId };
+          const pv = { ...avant, prix_achat_rmb, prix_achat, prix_achat_variantes: prix_achat_variantes || null };
+          pv.marge = pv.prix_vente != null && prix_achat != null ? pv.prix_vente - prix_achat : null;
+          return { ...x, prive: { ...x.prive, [phareId]: pv } };
+        });
+      },
+
       async enregistrerPhare(phare, prive, opsPhotos = []) {
         const ligne = { ...phare, id: phare.id || uid(), updated_at: new Date().toISOString() };
         const ops = [...opsPhotos, { k: 'upsert', table: 'phares', ligne }];

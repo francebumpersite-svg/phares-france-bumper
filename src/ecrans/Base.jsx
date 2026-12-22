@@ -317,7 +317,14 @@ export default function Base({ mode }) {
               onOuvrir={(x) => setFiche({ phare: x })}
               selection={cochable ? selection : null}
               onSelection={cochable ? basculer : null}
-              extra={mode === 'commande' ? <Quantite phare={p} modifiable={admin} /> : null}
+              extra={
+                mode === 'commande' ? (
+                  <>
+                    <Quantite phare={p} modifiable={admin} />
+                    {d.profil?.role === 'chine' && <BoutonPrix phare={p} />}
+                  </>
+                ) : null
+              }
             />
           ))}
         </div>
@@ -708,7 +715,9 @@ function ListesEnvoyees({ listes: toutes, d, voitPrix, onFermer, onChange, onOuv
       const x = phares[i];
       if (aussiBase && parId[x.id]) {
         try {
-          await d.enregistrerPhare(parId[x.id], { ...(d.prive?.[x.id] || {}), prix_achat_rmb: x.prix_rmb, prix_achat: x.prix_eur });
+          if (d.profil?.role === 'chine')
+            await d.majPrixAchat(x.id, { prix_achat_rmb: x.prix_rmb, prix_achat: x.prix_eur, prix_achat_variantes: d.prive?.[x.id]?.prix_achat_variantes || null });
+          else await d.enregistrerPhare(parId[x.id], { ...(d.prive?.[x.id] || {}), prix_achat_rmb: x.prix_rmb, prix_achat: x.prix_eur });
         } catch (e) {
           window.alert(`Prix gardé dans la liste, mais pas dans la fiche du phare : ${e.message || e}`);
         }
@@ -1195,6 +1204,70 @@ function CollerListe({ onFermer, nonCompatible, base2 }) {
 }
 
 // Quantité à commander : sélecteur − / + pour l'admin, simple affichage pour les autres
+// Moussa (rôle chine) ajoute ou change le prix d'achat d'un phare de Commande phare
+function BoutonPrix({ phare }) {
+  const d = useDonnees();
+  const pv = d.prive?.[phare.id];
+  const [ouvert, setOuvert] = useState(false);
+  const [rmb, setRmb] = useState('');
+  const [eur, setEur] = useState('');
+  const [variantes, setVariantes] = useState('');
+  const [occupe, setOccupe] = useState(false);
+  const aUnPrix = pv?.prix_achat_rmb != null || pv?.prix_achat != null || !!pv?.prix_achat_variantes;
+  function ouvrir() {
+    setRmb(pv?.prix_achat_rmb != null ? String(pv.prix_achat_rmb) : '');
+    setEur(pv?.prix_achat != null ? String(pv.prix_achat) : '');
+    setVariantes(pv?.prix_achat_variantes || '');
+    setOuvert(true);
+  }
+  async function enregistrer() {
+    const n = (v) => {
+      const x = nombre(v);
+      return x == null ? null : Math.round(x * 100) / 100;
+    };
+    setOccupe(true);
+    try {
+      await d.majPrixAchat(phare.id, { prix_achat_rmb: n(rmb), prix_achat: n(eur), prix_achat_variantes: variantes.trim() || null });
+      setOuvert(false);
+    } catch (e) {
+      window.alert(`Prix non enregistré : ${e.message || e}`);
+    } finally {
+      setOccupe(false);
+    }
+  }
+  if (!ouvert)
+    return (
+      <button type="button" className="petit-bouton neutre" style={{ marginTop: 6 }} onClick={ouvrir}>
+        💴 {aUnPrix ? 'Modifier le prix' : 'Ajouter un prix'}
+      </button>
+    );
+  return (
+    <div className="bloc" style={{ margin: '8px 0 0', borderColor: 'var(--rouge, #c92a2a)' }}>
+      <DeuxMontants
+        rmb={rmb}
+        eur={eur}
+        labelRmb="Prix à l’unité en ¥"
+        labelEur="Prix à l’unité en €"
+        onChange={(r, e) => {
+          setRmb(r);
+          setEur(e);
+        }}
+      />
+      <Champ label="Prix selon la version (si plusieurs prix)">
+        <input value={variantes} onChange={(e) => setVariantes(e.target.value)} placeholder="Ex. Avec ventilateur : 600 ¥ · Sans ventilateur : 850 ¥" />
+      </Champ>
+      <div className="deux">
+        <button type="button" className="btn" onClick={() => setOuvert(false)}>
+          Annuler
+        </button>
+        <button type="button" className="btn btn-rouge" disabled={occupe} onClick={enregistrer}>
+          {occupe ? '…' : 'Enregistrer le prix'}
+        </button>
+      </div>
+    </div>
+  );
+}
+
 function Quantite({ phare, modifiable }) {
   const d = useDonnees();
   const q = qte(phare);
