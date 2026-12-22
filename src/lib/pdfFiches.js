@@ -71,9 +71,28 @@ function lirePageB(lignes) {
   // Ligne des années : morceaux séparés par « • » ou « · » (phase / restylage / dates / éclairage)
   const parts = (lignes[i + 1]?.texte || '').split(/[•·]/).map((x) => x.trim()).filter(Boolean);
   const estDate = (t) => /\d{4}/.test(t);
-  const phase = parts.filter((t) => !estDate(t) && /phase|restyl|lci/i.test(t)).join(' ');
-  const annees = parts.filter(estDate).join(' • ');
-  const eclairageLigne = parts.find((t) => !estDate(t) && /led|x[ée]non|halog|laser|matrix/i.test(t)) || '';
+  const phaseBrute = parts.filter((t) => !estDate(t) && /phase|restyl|lci/i.test(t)).join(' ');
+  const phase = phaseBrute === phaseBrute.toUpperCase() ? phaseBrute.charAt(0) + phaseBrute.slice(1).toLowerCase() : phaseBrute;
+  // « Famille … dès 09/2022 » → « À partir de 09/2022 » (première date)
+  const datesDes = parts.map((t) => t.match(/dès\s+(\d{2}\/\d{4})/i)).filter(Boolean);
+  const annees = datesDes.length ? `À partir de ${datesDes[0][1]}` : parts.filter(estDate).join(' • ');
+  let eclairageLigne = parts.find((t) => !estDate(t) && /led|x[ée]non|halog|laser|matrix/i.test(t)) || '';
+  // Lignes suivantes (avant les photos) : carrosserie, éclairage, « Réf. … : 81170-02X10 », remarques
+  const extra = { carrosserie: '', ref: '', notes: parts.filter((t) => /dès\s+\d{2}\/\d{4}/i.test(t)).slice(1) };
+  for (let k = i + 2; k < Math.min(lignes.length, i + 6); k++) {
+    const t = lignes[k].texte;
+    if (/^(FACE|ÉTIQUETTE|ARRIÈRE|RÉFÉRENCE|Repère|Face avant)/i.test(t) || /^[A-ZÉÈ ·]+$/.test(t)) break;
+    const mr = t.match(/^Réf\.?[^:]*:\s*([A-Z0-9][A-Z0-9-]{4,})/i);
+    if (mr) {
+      extra.ref = mr[1];
+      continue;
+    }
+    for (const morceau of t.split(/[•·]/).map((x) => x.trim()).filter(Boolean)) {
+      if (/portes|touring|break|berline|coupé|cabrio|sportback|sedan|hayon/i.test(morceau)) extra.carrosserie = morceau;
+      else if (!eclairageLigne && /led|x[ée]non|halog|laser|matrix/i.test(morceau)) eclairageLigne = morceau;
+      else extra.notes.push(morceau);
+    }
+  }
   const repere = lignes.map((l) => l.texte.match(/Repère de l[’']annonce\s*:\s*([A-Z0-9-]+)/i)).find(Boolean);
   // Références et version, rangées sous leurs libellés (colonne de gauche = référence, de droite = version)
   const refs = {};
@@ -109,13 +128,13 @@ function lirePageB(lignes) {
     numero: cote,
     marque: !marque ? '' : marque.length <= 3 ? marque.toUpperCase() : marque.charAt(0).toUpperCase() + marque.slice(1),
     marqueBrute: marqueBrute0 || '',
-    modele: [reste.join(' '), phase ? phase.charAt(0).toUpperCase() + phase.slice(1) : ''].filter(Boolean).join(' · '),
+    modele: [reste.join(' '), phase ? phase.charAt(0).toUpperCase() + phase.slice(1) : '', extra.carrosserie].filter(Boolean).join(' · '),
     annees,
     cote,
     type_eclairage: (refs.option || eclairageLigne || '').trim(),
-    ref: /CATALOGUE/i.test(typeRef) && refs.ref_piece ? refs.ref_piece.replace(/-\d{2}$/, '') : ref,
+    ref: /CATALOGUE/i.test(typeRef) && refs.ref_piece ? refs.ref_piece.replace(/-\d{2}$/, '') : ref || extra.ref,
     ref_catalogue: /CATALOGUE/i.test(typeRef) ? ref : '',
-    notes: [...notes, refs.ref_piece ? `Sur la pièce : ${refs.ref_piece}` : '', repere ? `Annonce France Bumper : ${repere[1]}` : ''].filter(Boolean)
+    notes: [...notes, ...extra.notes, refs.ref_piece ? `Sur la pièce : ${refs.ref_piece}` : '', repere ? `Annonce France Bumper : ${repere[1]}` : ''].filter(Boolean)
   };
 }
 
