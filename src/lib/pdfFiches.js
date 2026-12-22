@@ -42,21 +42,39 @@ function lignesDePage(items) {
 // 2e format : « Audi Q3 II F3 ............ GAUCHE », puis « À partir de 11/2018 • génération F3 »,
 // puis « RÉFÉRENCE CATALOGUE | OPTION / VERSION » et les valeurs dessous
 function lirePageB(lignes) {
-  const i = lignes.findIndex((l) => l.mots.length >= 2 && /^(GAUCHE|DROIT)$/i.test(l.mots[l.mots.length - 1].s) && /[A-Za-z]/.test(l.mots[0].s));
-  if (i < 0) return null;
-  const vehicule = lignes[i].mots
-    .slice(0, -1)
-    .map((m) => m.s)
-    .join(' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-  const cote = /gauche/i.test(lignes[i].mots[lignes[i].mots.length - 1].s) ? 'gauche' : 'droit';
-  const [marque, ...reste] = vehicule.split(/\s+/);
-  // Ligne des années : morceaux séparés par « • » (phase / restylage / dates)
-  const parts = (lignes[i + 1]?.texte || '').split('•').map((x) => x.trim()).filter(Boolean);
+  let i = lignes.findIndex((l) => l.mots.length >= 2 && /^(GAUCHE|DROIT)$/i.test(l.mots[l.mots.length - 1].s) && /[A-Za-z]/.test(l.mots[0].s));
+  let vehicule;
+  let coteTexte;
+  if (i >= 0) {
+    vehicule = lignes[i].mots
+      .slice(0, -1)
+      .map((m) => m.s)
+      .join(' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    coteTexte = lignes[i].mots[lignes[i].mots.length - 1].s;
+  } else {
+    // « GAUCHE » dans un badge, juste à côté (un peu plus bas) du nom du véhicule
+    const j = lignes.findIndex((l, k) => k > 0 && /^(GAUCHE|DROIT)$/i.test(l.texte) && Math.abs(lignes[k - 1].y - l.y) < 12);
+    if (j < 0) return null;
+    vehicule = lignes[j - 1].texte;
+    coteTexte = lignes[j].texte;
+    i = j;
+  }
+  const cote = /gauche/i.test(coteTexte) ? 'gauche' : 'droit';
+  // « TOYOTA COROLLA » en majuscules → « Toyota » + « Corolla »
+  const vehiculeMots = vehicule.split(/\s+/);
+  const toutMaj = vehicule === vehicule.toUpperCase();
+  const [marqueBrute0, ...reste0] = vehiculeMots;
+  const marque = toutMaj && marqueBrute0.length > 3 ? marqueBrute0.charAt(0) + marqueBrute0.slice(1).toLowerCase() : marqueBrute0;
+  const reste = toutMaj ? [titreModele(reste0.join(' '))] : reste0;
+  // Ligne des années : morceaux séparés par « • » ou « · » (phase / restylage / dates / éclairage)
+  const parts = (lignes[i + 1]?.texte || '').split(/[•·]/).map((x) => x.trim()).filter(Boolean);
   const estDate = (t) => /\d{4}/.test(t);
   const phase = parts.filter((t) => !estDate(t) && /phase|restyl|lci/i.test(t)).join(' ');
   const annees = parts.filter(estDate).join(' • ');
+  const eclairageLigne = parts.find((t) => !estDate(t) && /led|x[ée]non|halog|laser|matrix/i.test(t)) || '';
+  const repere = lignes.map((l) => l.texte.match(/Repère de l[’']annonce\s*:\s*([A-Z0-9-]+)/i)).find(Boolean);
   // Références et version, rangées sous leurs libellés (colonne de gauche = référence, de droite = version)
   const refs = {};
   const notes = [];
@@ -90,14 +108,14 @@ function lirePageB(lignes) {
   return {
     numero: cote,
     marque: !marque ? '' : marque.length <= 3 ? marque.toUpperCase() : marque.charAt(0).toUpperCase() + marque.slice(1),
-    marqueBrute: marque || '',
+    marqueBrute: marqueBrute0 || '',
     modele: [reste.join(' '), phase ? phase.charAt(0).toUpperCase() + phase.slice(1) : ''].filter(Boolean).join(' · '),
     annees,
     cote,
-    type_eclairage: (refs.option || '').trim(),
+    type_eclairage: (refs.option || eclairageLigne || '').trim(),
     ref: /CATALOGUE/i.test(typeRef) && refs.ref_piece ? refs.ref_piece.replace(/-\d{2}$/, '') : ref,
     ref_catalogue: /CATALOGUE/i.test(typeRef) ? ref : '',
-    notes: [...notes, refs.ref_piece ? `Sur la pièce : ${refs.ref_piece}` : ''].filter(Boolean)
+    notes: [...notes, refs.ref_piece ? `Sur la pièce : ${refs.ref_piece}` : '', repere ? `Annonce France Bumper : ${repere[1]}` : ''].filter(Boolean)
   };
 }
 
