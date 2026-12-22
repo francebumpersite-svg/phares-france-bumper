@@ -90,6 +90,8 @@ function lirePageB(lignes) {
     for (const morceau of t.split(/[•·]/).map((x) => x.trim()).filter(Boolean)) {
       if (/portes|touring|break|berline|coupé|cabrio|sportback|sedan|hayon/i.test(morceau)) extra.carrosserie = morceau;
       else if (!eclairageLigne && /led|x[ée]non|halog|laser|matrix/i.test(morceau)) eclairageLigne = morceau;
+      // Référence seule sur sa ligne (ex. « 81A941033 »)
+      else if (!extra.ref && /^[A-Z0-9][A-Z0-9-]{6,}$/.test(morceau) && /\d/.test(morceau) && /[A-Z]/.test(morceau)) extra.ref = morceau;
       else extra.notes.push(morceau);
     }
   }
@@ -228,7 +230,8 @@ export async function lireFichesPdf(fichier, onAvance) {
     const info = lirePage(lignesDePage((await page.getTextContent()).items));
     if (!info) continue;
     const cle = [info.marqueBrute, info.modele, info.annees, info.numero, info.cote].join('|');
-    let ph = phares.find((p) => p.cle === cle);
+    // Même phare sur plusieurs pages : même clé, ou même référence et même côté
+    let ph = phares.find((p) => p.cle === cle || (info.ref && p.ref === info.ref && p.cote === info.cote));
     if (!ph) phares.push((ph = { cle, ...info, pages: [], images: [], vus: new Set() }));
     else {
       ph.notes = [...new Set([...ph.notes, ...info.notes])];
