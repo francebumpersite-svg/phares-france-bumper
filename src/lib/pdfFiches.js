@@ -140,7 +140,48 @@ function lirePageB(lignes) {
   };
 }
 
+// 3e format : « MERCEDES CLA C117 | BI-XÉNON DIRECTIONNEL ILS », puis « PHARE AVANT GAUCHE »,
+// puis « Phase 1 avant restylage | 2013 - 2016 | Europe LHD / ECE », puis la référence seule
+function lirePageC(lignes, i) {
+  const cote = /gauche/i.test(lignes[i].texte) ? 'gauche' : 'droit';
+  const [vehicule = '', ...eclairages] = (lignes[i - 1]?.texte || '').split('|').map((x) => x.trim());
+  const [marqueBrute = '', ...reste] = vehicule.split(/\s+/);
+  const marque = marqueBrute.length <= 3 ? marqueBrute.toUpperCase() : marqueBrute.charAt(0) + marqueBrute.slice(1).toLowerCase();
+  // « BI-XÉNON DIRECTIONNEL ILS » → « Bi-xénon directionnel ILS » (sigles courts gardés en majuscules)
+  const doux = (t) =>
+    t
+      .split(/\s+/)
+      .map((m, k) => (m.length <= 3 && m === m.toUpperCase() ? m : k === 0 ? m.charAt(0) + m.slice(1).toLowerCase() : m.toLowerCase()))
+      .join(' ');
+  const parts = (lignes[i + 1]?.texte || '').split('|').map((x) => x.trim()).filter(Boolean);
+  const phase = parts.filter((t) => !/\d{4}/.test(t) && /phase|restyl|lci/i.test(t)).join(' ');
+  const annees = parts.filter((t) => /\d{4}/.test(t)).join(' • ');
+  const notes = parts.filter((t) => !/\d{4}/.test(t) && !/phase|restyl|lci/i.test(t));
+  let ref = '';
+  for (let k = i + 2; k < Math.min(lignes.length, i + 7); k++) {
+    const t = lignes[k].texte;
+    if (/^(FACE|ÉTIQUETTE|ARRIÈRE)/i.test(t)) break;
+    if (!ref && /^[A-Z0-9][A-Z0-9-]{6,}$/.test(t) && /\d/.test(t)) ref = t;
+    else notes.push(t);
+  }
+  for (const l of lignes) if (/^Nombre de broches|NON VALIDÉE/i.test(l.texte)) notes.push(l.texte);
+  return {
+    numero: cote,
+    marque,
+    marqueBrute,
+    modele: [titreModele(reste.join(' ')), phase ? phase.charAt(0).toUpperCase() + phase.slice(1) : ''].filter(Boolean).join(' · '),
+    annees,
+    cote,
+    type_eclairage: doux(eclairages.join(' ')),
+    ref,
+    ref_catalogue: '',
+    notes
+  };
+}
+
 function lirePage(lignes) {
+  const iC = lignes.findIndex((l) => /^PHARE (AVANT|ARRIÈRE) (GAUCHE|DROIT)$/i.test(l.texte));
+  if (iC >= 1) return lirePageC(lignes, iC);
   // « 01 GAUCHE / Full LED… » ou « S4-01 GAUCHE / Full LED… »
   const RE_COTE = /^(?:[A-Z0-9]{1,4}-)?(\d{1,2})\s+(GAUCHE|DROIT)\b\s*\/?\s*(.*)$/i;
   const i = lignes.findIndex((l) => RE_COTE.test(l.texte));
