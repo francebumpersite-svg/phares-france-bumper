@@ -70,7 +70,7 @@ export default function ImportPdfPhares({ onFermer }) {
         const deja = existant(p);
         if (deja && deja.photos?.length) {
           setOccupe(`Phare ${n}/${liste.length}…`);
-          await d.majPhares([deja.id], { en_commande: true, quantite: deja.en_commande ? deja.quantite || 1 : 1 });
+          await d.majPhares([deja.id], { en_commande: true, quantite: deja.en_commande ? deja.quantite ?? 0 : 0 });
           continue;
         }
         const photos = [];
@@ -81,7 +81,7 @@ export default function ImportPdfPhares({ onFermer }) {
         }
         const refs = [...new Set([p.ref_catalogue, p.ref].filter(Boolean))];
         if (deja) {
-          await d.majPhares([deja.id], { en_commande: true, quantite: deja.en_commande ? deja.quantite || 1 : 1, photos });
+          await d.majPhares([deja.id], { en_commande: true, quantite: deja.en_commande ? deja.quantite ?? 0 : 0, photos });
           continue;
         }
         await d.enregistrerPhare({
@@ -96,7 +96,8 @@ export default function ImportPdfPhares({ onFermer }) {
           photos,
           chine: true,
           en_commande: true,
-          quantite: 1
+          // ajouté à la liste sans quantité : le patron met la quantité lui-même
+          quantite: 0
         });
       }
       onFermer();
@@ -116,14 +117,14 @@ export default function ImportPdfPhares({ onFermer }) {
           {erreur && <div className="bandeau erreur">{erreur}</div>}
           {phares?.length > 0 && (
             <button type="button" className="btn btn-rouge btn-plein" onClick={ajouter} disabled={!!occupe || !choix.size}>
-              {occupe || `➕ Mettre ${choix.size} phare${choix.size > 1 ? 's' : ''} dans Commande phare`}
+              {occupe || `➕ Mettre ${choix.size} phare${choix.size > 1 ? 's' : ''} dans Commande phare (qté 0)`}
             </button>
           )}
         </>
       }
     >
       <div className="aide" style={{ marginTop: 0 }}>
-        Choisis un PDF « fiches phares » France Bumper : chaque phare est ajouté dans la base et dans Commande phare, avec ses photos, le modèle, les années, le côté, l’éclairage et
+        Choisis un PDF « fiches phares » France Bumper : chaque phare est ajouté dans la base et dans Commande phare (quantité 0), avec ses photos, le modèle, les années, le côté, l’éclairage et
         les références. Un phare déjà dans la base n’est pas recréé.
       </div>
       {!phares && (

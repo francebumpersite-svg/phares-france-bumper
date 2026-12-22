@@ -60,7 +60,8 @@ function lirePageB(lignes) {
   // Références et version, rangées sous leurs libellés (colonne de gauche = référence, de droite = version)
   const refs = {};
   const notes = [];
-  const iLab = lignes.findIndex((l) => /^RÉFÉRENCE/i.test(l.texte) && /OPTION|VERSION/i.test(l.texte));
+  // libellés en majuscules (« RÉFÉRENCE CONSTRUCTEUR | OPTION / VERSION »), pas une phrase qui commence par « Références… »
+  const iLab = lignes.findIndex((l) => /^RÉFÉRENCE/.test(l.texte) && /OPTION|VERSION/.test(l.texte));
   if (iLab >= 0) {
     const labs = lignes[iLab].mots;
     const xRef = labs[0].x;
@@ -68,7 +69,7 @@ function lirePageB(lignes) {
     const colRef = [];
     const colOpt = [];
     for (let k = iLab + 1; k < Math.min(lignes.length, iLab + 8); k++) {
-      if (/^(FACE|ÉTIQUETTE|ARRIÈRE)/i.test(lignes[k].texte)) break;
+      if (/^(FACE|ÉTIQUETTE|ARRIÈRE|Photos France Bumper)/i.test(lignes[k].texte)) break;
       const g = [];
       const dr = [];
       for (const v of lignes[k].mots) (Math.abs(v.x - xOpt) < Math.abs(v.x - xRef) ? dr : g).push(v.s);
@@ -79,7 +80,7 @@ function lirePageB(lignes) {
       const m2 = t.match(/^Sur la pièce\s*:\s*(.+)$/i);
       if (m2) refs.ref_piece = m2[1].trim();
       else if (!refs.ref) refs.ref = t;
-      else notes.push(t);
+      else if (!/^Référence/i.test(t)) notes.push(t);
     }
     refs.option = colOpt[0] || '';
     notes.push(...colOpt.slice(1));
