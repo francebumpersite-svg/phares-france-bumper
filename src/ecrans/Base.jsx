@@ -3,6 +3,7 @@ import { srcPhoto, useDonnees } from '../lib/donnees.jsx';
 import { supabase } from '../lib/supabase.js';
 import { libelleCote, margeMarche, niveauMarge, nombre, normaliser, qte, refListe } from '../lib/outils.js';
 import { DeuxMontants, FicheCommande } from './Acomptes.jsx';
+import { changesEnCache, notreTaux, tauxEnCache } from '../lib/taux.js';
 import Corbeille from '../composants/Corbeille.jsx';
 import ImportPdfPhares from '../composants/ImportPdfPhares.jsx';
 import { BarreFiltres, Champ, ChampRefs, Feuille, Interrupteur, Segments, Vide, Vignette, useFiltres } from '../composants/ui.jsx';
@@ -1376,16 +1377,25 @@ function Quantite({ phare, modifiable }) {
 // Total d'une liste (quantités comprises). Un phare à plusieurs prix ou sans prix reste hors total ;
 // on compte aussi ceux à qui il manque le prix en € ou en ¥ (leur total dans cette monnaie est alors incomplet).
 export function totalPrix(phares, prix) {
-  const t = { eur: 0, yuan: 0, nb: 0, sansPrix: 0, variantes: 0, sansEur: 0, sansYuan: 0, listeSansPrix: [], listeVariantes: [] };
+  // 1 € = x ¥ : notre taux (dernier change noté), sinon l'officiel. Sert à calculer le € (ou le ¥)
+  // quand un phare n'a son prix que dans une seule monnaie.
+  const taux = notreTaux(changesEnCache())?.EUR?.taux || tauxEnCache()?.CNY || null;
+  const t = { eur: 0, yuan: 0, nb: 0, sansPrix: 0, variantes: 0, sansEur: 0, sansYuan: 0, eurCalcules: 0, yuanCalcules: 0, taux, listeSansPrix: [], listeVariantes: [] };
   for (const p of phares) {
     const q = qte(p);
     const pv = prix?.[p.id];
     if (pv?.prix_achat != null || pv?.prix_achat_rmb != null) {
       t.nb += q;
       if (pv.prix_achat != null) t.eur += Number(pv.prix_achat) * q;
-      else t.sansEur += 1;
+      else if (taux) {
+        t.eur += (Number(pv.prix_achat_rmb) / taux) * q;
+        t.eurCalcules += 1;
+      } else t.sansEur += 1;
       if (pv.prix_achat_rmb != null) t.yuan += Number(pv.prix_achat_rmb) * q;
-      else t.sansYuan += 1;
+      else if (taux) {
+        t.yuan += Number(pv.prix_achat) * taux * q;
+        t.yuanCalcules += 1;
+      } else t.sansYuan += 1;
     } else if (pv?.prix_achat_variantes) {
       t.variantes += 1;
       t.listeVariantes.push({ p, txt: pv.prix_achat_variantes });
@@ -1414,6 +1424,17 @@ function BlocTotal({ t, selection }) {
         <span>{nb(t.yuan, Number.isInteger(t.yuan) ? 0 : 2)} ¥</span>
         <span>{nb(t.eur, 2)} €</span>
       </div>
+      {(t.eurCalcules > 0 || t.yuanCalcules > 0) && (
+        <div className="aide" style={{ margin: '4px 0 0' }}>
+          {[
+            t.eurCalcules ? `${pluriel(t.eurCalcules, 'sans prix en €')} : € calculé avec le ¥` : null,
+            t.yuanCalcules ? `${pluriel(t.yuanCalcules, 'sans prix en ¥')} : ¥ calculé avec le €` : null
+          ]
+            .filter(Boolean)
+            .join(' · ')}{' '}
+          (1 € = {nb(t.taux, 2)} ¥).
+        </div>
+      )}
       <div className="aide" style={{ margin: '4px 0 0' }}>{hors.length ? `Pas compté : ${hors.join(', ')}.` : 'Tous les phares ont un prix.'}</div>
       {(t.listeVariantes?.length > 0 || t.listeSansPrix?.length > 0) && (
         <details style={{ marginTop: 6, fontSize: 14 }}>
