@@ -14,16 +14,26 @@ function position() {
   return { haut: window.scrollY, bas: doc.scrollHeight - window.innerHeight - window.scrollY, fenetre: !!document.querySelector('.voile') };
 }
 
+// Hauteur de la barre fixée en bas de l'écran (boutons « Importer un PDF »…), pour placer les flèches au-dessus
+function hauteurBarre() {
+  const b = document.querySelector('.barre, .etq-pied');
+  return b ? Math.round(b.getBoundingClientRect().height) : 0;
+}
+
 export default function RemonterHaut() {
-  const [etat, setEtat] = useState({ haut: 0, bas: 0, fenetre: false });
+  const [etat, setEtat] = useState({ haut: 0, bas: 0, fenetre: false, barre: 0 });
   useEffect(() => {
     let attente = 0;
     const verifier = () => {
       if (attente) return;
       attente = requestAnimationFrame(() => {
         attente = 0;
-        const p = position();
-        setEtat((e) => (e.haut > 300) === (p.haut > 300) && (e.bas > 300) === (p.bas > 300) && e.fenetre === p.fenetre ? e : p);
+        const p = { ...position(), barre: hauteurBarre() };
+        // La fin de la page passe au-dessus de la barre ET des flèches : rien n'est caché dessous
+        document.documentElement.style.setProperty('--bas-page', `${Math.max(110, p.barre + 140)}px`);
+        setEtat((e) =>
+          (e.haut > 300) === (p.haut > 300) && (e.bas > 300) === (p.bas > 300) && e.fenetre === p.fenetre && e.barre === p.barre ? e : p
+        );
       });
     };
     verifier();
@@ -51,7 +61,10 @@ export default function RemonterHaut() {
   const bas = etat.bas > 300;
   if (!haut && !bas) return null;
   return (
-    <div className={`fleches-page${etat.fenetre ? ' dans-fenetre' : ''}`}>
+    <div
+      className={`fleches-page${etat.fenetre ? ' dans-fenetre' : ''}`}
+      style={!etat.fenetre && etat.barre ? { bottom: `calc(${etat.barre + 12}px + env(safe-area-inset-bottom, 0px))` } : undefined}
+    >
       {haut && (
         <button type="button" className="haut-page" aria-label="Remonter tout en haut" onClick={() => aller(false)}>
           <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true">

@@ -1298,7 +1298,7 @@ function Quantite({ phare, modifiable }) {
 // Total d'une liste (quantités comprises). Un phare à plusieurs prix ou sans prix reste hors total ;
 // on compte aussi ceux à qui il manque le prix en € ou en ¥ (leur total dans cette monnaie est alors incomplet).
 export function totalPrix(phares, prix) {
-  const t = { eur: 0, yuan: 0, nb: 0, sansPrix: 0, variantes: 0, sansEur: 0, sansYuan: 0 };
+  const t = { eur: 0, yuan: 0, nb: 0, sansPrix: 0, variantes: 0, sansEur: 0, sansYuan: 0, listeSansPrix: [], listeVariantes: [] };
   for (const p of phares) {
     const q = qte(p);
     const pv = prix?.[p.id];
@@ -1308,8 +1308,13 @@ export function totalPrix(phares, prix) {
       else t.sansEur += 1;
       if (pv.prix_achat_rmb != null) t.yuan += Number(pv.prix_achat_rmb) * q;
       else t.sansYuan += 1;
-    } else if (pv?.prix_achat_variantes) t.variantes += 1;
-    else t.sansPrix += 1;
+    } else if (pv?.prix_achat_variantes) {
+      t.variantes += 1;
+      t.listeVariantes.push({ p, txt: pv.prix_achat_variantes });
+    } else {
+      t.sansPrix += 1;
+      t.listeSansPrix.push({ p });
+    }
   }
   return t;
 }
@@ -1332,6 +1337,34 @@ function BlocTotal({ t, selection }) {
         <span>{nb(t.eur, 2)} €</span>
       </div>
       <div className="aide" style={{ margin: '4px 0 0' }}>{hors.length ? `Pas compté : ${hors.join(', ')}.` : 'Tous les phares ont un prix.'}</div>
+      {(t.listeVariantes?.length > 0 || t.listeSansPrix?.length > 0) && (
+        <details style={{ marginTop: 6, fontSize: 14 }}>
+          <summary style={{ fontWeight: 700, cursor: 'pointer' }}>Voir les phares pas comptés</summary>
+          {t.listeVariantes.length > 0 && (
+            <>
+              <div className="lab" style={{ marginTop: 8 }}>À plusieurs prix (pas de prix unique : on ne sait pas lequel compter)</div>
+              {t.listeVariantes.map(({ p, txt }) => (
+                <div key={p.id} style={{ padding: '4px 0', borderBottom: '1px solid var(--ligne)' }}>
+                  <strong>{[p.marque, p.modele].filter(Boolean).join(' ')}</strong> · {libelleCote(p.cote)} · x{qte(p)}
+                  <div style={{ color: 'var(--texte-2)' }}>{txt}</div>
+                </div>
+              ))}
+            </>
+          )}
+          {t.listeSansPrix.length > 0 && (
+            <>
+              <div className="lab" style={{ marginTop: 8 }}>Sans prix</div>
+              {t.listeSansPrix.map(({ p }) => (
+                <div key={p.id} style={{ padding: '4px 0', borderBottom: '1px solid var(--ligne)' }}>
+                  <strong>{[p.marque, p.modele].filter(Boolean).join(' ')}</strong> · {libelleCote(p.cote)} · x{qte(p)}
+                  {p.ref_oe ? <span style={{ color: 'var(--texte-2)' }}> · {p.ref_oe}</span> : null}
+                </div>
+              ))}
+            </>
+          )}
+          <div className="aide" style={{ marginTop: 6 }}>Mets un prix (en ¥ ou en €) sur ces phares pour qu’ils comptent dans le total.</div>
+        </details>
+      )}
     </div>
   );
 }
