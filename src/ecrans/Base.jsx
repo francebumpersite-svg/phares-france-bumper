@@ -156,11 +156,11 @@ export default function Base({ mode }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [voitMarge, filtre.filtres, filtreMarge, triMarge, d.prive, frais, filtrePrix, mode, voitPrix]);
   // Affichage seulement (l'ordre envoyé au fournisseur ne change pas) : en Commande phare, les phares
-  // sans prix d'achat en tête, puis ceux à plusieurs prix, puis les autres (ordre par modèle gardé)
+  // sans prix d'achat en tête, puis tous les autres (ordre par modèle gardé)
   const affichage = useMemo(() => {
     if (mode !== 'commande' || !voitPrix || triMarge) return liste;
-    const rang = { sans: 0, plusieurs: 1, ok: 2 };
-    return liste.map((p, i) => [p, i]).sort((a, b) => rang[etatPrix(a[0])] - rang[etatPrix(b[0])] || a[1] - b[1]).map((x) => x[0]);
+    const sans = (p) => (etatPrix(p) === 'sans' ? 0 : 1);
+    return liste.map((p, i) => [p, i]).sort((a, b) => sans(a[0]) - sans(b[0]) || a[1] - b[1]).map((x) => x[0]);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [liste, mode, voitPrix, triMarge, d.prive]);
   const visibles = affichage.slice(0, limite);
@@ -360,7 +360,7 @@ export default function Base({ mode }) {
               onOuvrir={(x) => setFiche({ phare: x })}
               selection={cochable ? selection : null}
               onSelection={cochable ? basculer : null}
-              classe={mode === 'commande' && voitPrix && etatPrix(p) !== 'ok' ? (etatPrix(p) === 'sans' ? 'cadre-sans-prix' : 'cadre-plusieurs-prix') : ''}
+              classe={mode === 'commande' && voitPrix && etatPrix(p) === 'sans' ? 'cadre-sans-prix' : ''}
               extra={
                 mode === 'commande' ? (
                   <>
