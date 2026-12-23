@@ -719,7 +719,12 @@ function ListesEnvoyees({ listes: toutes, d, voitPrix, onFermer, onChange, onOuv
   }, [voitPrix, listes.length]);
   const [creer, setCreer] = useState(false);
   const [edition, setEdition] = useState(false);
+  // Renvoyer une liste déjà enregistrée (même numéro FB) en PDF par WhatsApp / WeChat
+  const [renvoi, setRenvoi] = useState(null);
+  const [etatRenvoi, setEtatRenvoi] = useState('');
   useEffect(() => {
+    setRenvoi(null);
+    setEtatRenvoi('');
     setEdition(false);
     setPrixEdite(null);
     setRefEditee(null);
@@ -863,6 +868,59 @@ function ListesEnvoyees({ listes: toutes, d, voitPrix, onFermer, onChange, onOuv
           <button type="button" className="btn btn-noir btn-plein" style={{ margin: '8px 0' }} onClick={() => setEdition(true)}>
             ✏️ Modifier la liste (phares, quantités, réf.)
           </button>
+        )}
+        {(peutModifier || role === 'lecteur') && !renvoi && (
+          <button
+            type="button"
+            className="btn btn-plein"
+            style={{ margin: '0 0 8px' }}
+            disabled={!!etatRenvoi}
+            onClick={async () => {
+              // La liste telle qu'elle a été enregistrée (quantités, réf.), avec les photos actuelles des fiches
+              const phs = items.map((x) => {
+                const p = parId[x.id] || {};
+                return {
+                  ...p,
+                  id: x.id,
+                  marque: x.marque || p.marque || '',
+                  modele: x.modele || p.modele || '',
+                  annees: x.annees || p.annees || '',
+                  cote: x.cote || p.cote || '',
+                  type_eclairage: x.type_eclairage || p.type_eclairage || '',
+                  ref_oe: x.ref_oe ?? p.ref_oe ?? '',
+                  quantite: x.qte,
+                  photos: p.photos?.length ? p.photos : x.photo ? [x.photo] : [],
+                  photos_fiche: p.photos_fiche || []
+                };
+              });
+              const pret = await listePdf(phs, setEtatRenvoi, !!l.avec_ref, null, null, refListe(l.numero));
+              setEtatRenvoi('');
+              if (pret) setRenvoi(pret);
+            }}
+          >
+            {etatRenvoi || `📤 Renvoyer cette liste en PDF${l.numero ? ` (Réf. ${refListe(l.numero)})` : ''}`}
+          </button>
+        )}
+        {renvoi && (
+          <div className="bloc" style={{ margin: '0 0 8px' }}>
+            <div className="aide" style={{ marginTop: 0 }}>
+              PDF prêt ({(renvoi.fichiers[0].size / 1048576).toLocaleString('fr-FR', { maximumFractionDigits: 1 })} Mo). Appuie sur « Envoyer » pour choisir WhatsApp, WeChat ou une autre appli. Aucune nouvelle liste n’est créée.
+            </div>
+            <div className="deux">
+              <button type="button" className="btn" onClick={() => setRenvoi(null)}>
+                Annuler
+              </button>
+              <button
+                type="button"
+                className="btn btn-rouge"
+                onClick={async () => {
+                  if (await envoyerPret(renvoi)) setRenvoi(null);
+                }}
+              >
+                Envoyer (WhatsApp, WeChat…)
+              </button>
+            </div>
+          </div>
         )}
         {voitPrix && <BlocCommande t={tl} nbTotal={nbPhares(l)} a={paiements[l.id]} />}
         {voitPrix && ecartAcompte && (
