@@ -92,6 +92,34 @@ export default function Base({ mode }) {
     window.alert(`La liste n'a pas pu être enregistrée dans l'historique (connexion ?) : ${derniere?.message || derniere}`);
     return null;
   }
+  // Patron : « 🆕 Nouvelle commande » = toutes les quantités de Commande phare remises à 0.
+  // La commande d'avant reste dans Listes envoyées / Commande 2 ; Moussa est prévenu.
+  const estPatron = d.profil?.role === 'admin' && !!d.profil?.est_patron;
+  const [remiseZero, setRemiseZero] = useState(false);
+  async function nouvelleCommande() {
+    const enCours = phares.filter((p) => qte(p) > 0);
+    if (!enCours.length) return window.alert('Toutes les quantités sont déjà à 0 : tu peux commencer la nouvelle commande.');
+    const derniere = (listes || []).find((x) => !x.supprimee_le);
+    const dansListe = new Map((derniere?.phares || []).map((x) => [x.id, Number(x.qte) || 0]));
+    const pasEnvoyes = enCours.filter((p) => dansListe.get(p.id) !== qte(p));
+    const nomListe = derniere ? refListe(derniere.numero) : '';
+    if (pasEnvoyes.length) {
+      const msg = derniere
+        ? `⚠️ Attention : ${pasEnvoyes.length} phare${pasEnvoyes.length > 1 ? 's ne sont pas' : ' n’est pas'} pareil${pasEnvoyes.length > 1 ? 's' : ''} que dans la dernière liste envoyée (${nomListe}).\n\nSi tu remets à 0 sans envoyer la liste avant, ces quantités seront perdues.\n\nContinuer quand même ?`
+        : '⚠️ Attention : aucune liste n’a été envoyée. Si tu remets à 0, les quantités actuelles seront perdues.\n\nContinuer quand même ?';
+      if (!window.confirm(msg)) return;
+    }
+    if (!window.confirm(`🆕 Nouvelle commande\n\nRemettre à 0 la quantité de ${enCours.length} phare${enCours.length > 1 ? 's' : ''} dans Commande phare ?\n\nLes phares restent dans la liste. ${nomListe ? `La commande d’avant reste dans Listes envoyées (${nomListe}) et dans Commande 2.` : ''}`)) return;
+    setRemiseZero(true);
+    try {
+      await d.majPhares(enCours.map((p) => p.id), { quantite: 0 });
+      const { error } = await supabase.rpc('signaler_nouvelle_commande', { p_nb: enCours.length, p_derniere: nomListe || null });
+      if (error) console.warn('Moussa non prévenu', error);
+      window.alert(`C’est fait : ${enCours.length} phare${enCours.length > 1 ? 's remis' : ' remis'} à 0. Tu peux mettre les quantités de la nouvelle commande.`);
+    } finally {
+      setRemiseZero(false);
+    }
+  }
   // Liste préparée mais pas envoyée (fermée ou partage annulé) : on la retire de l'historique
   async function annulerListe(id) {
     if (!id) return;
@@ -194,6 +222,11 @@ export default function Base({ mode }) {
               }}
             >
               🗂️ Listes envoyées{listes ? ` (${listes.filter((x) => !x.supprimee_le).length})` : ''}
+            </button>
+          )}
+          {mode === 'commande' && estPatron && phares.length > 0 && (
+            <button type="button" className="btn" style={{ marginBottom: 10 }} disabled={remiseZero} onClick={nouvelleCommande}>
+              {remiseZero ? '…' : '🆕 Nouvelle commande : tout remettre à 0'}
             </button>
           )}
           {phares.length > 0 && voitPrix && (
