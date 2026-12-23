@@ -488,3 +488,7 @@ body:has(.visionneuse, .etq-plein) .fleches-page { display: none; }
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12);
   cursor: pointer;
 }
+
+/* Commande phare : phares sans prix d'achat (cadre rouge) ou à plusieurs prix (cadre orange) */
+.carte.cadre-sans-prix { border: 2px solid var(--rouge); box-shadow: 0 0 0 1px var(--rouge-pale); }
+.carte.cadre-plusieurs-prix { border: 2px solid var(--orange); }

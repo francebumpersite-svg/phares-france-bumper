@@ -35,7 +35,7 @@ export function PastillesVentes({ info }) {
   );
 }
 
-export function CartePhare({ phare, onOuvrir, selection, onSelection, extra }) {
+export function CartePhare({ phare, onOuvrir, selection, onSelection, extra, classe = '' }) {
   const { prive, shopify, comptoir, profil, reglages } = useDonnees();
   const pv = prive[phare.id];
   const info = infosShopify(shopify, comptoir, phare.shopify_product_id);
@@ -47,7 +47,7 @@ export function CartePhare({ phare, onOuvrir, selection, onSelection, extra }) {
   const [depart, setDepart] = useState(0);
   const toutes = [...(phare.photos || []), ...(phare.photos_fiche || [])];
   return (
-    <div className={sel ? 'carte sel' : 'carte'}>
+    <div className={[sel ? 'carte sel' : 'carte', classe].filter(Boolean).join(' ')}>
       {grande && <PhotoGrande chemins={toutes.length ? toutes : [info?.image]} depart={depart} onFermer={() => setGrande(false)} />}
       {onSelection && (
         <button type="button" className={sel ? 'case on' : 'case'} aria-pressed={!!sel} aria-label={`Sélectionner ${phare.marque} ${phare.modele || ''}`} onClick={() => onSelection(phare.id)}>
