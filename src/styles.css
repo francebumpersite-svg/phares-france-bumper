@@ -490,4 +490,4 @@ body:has(.visionneuse, .etq-plein) .fleches-page { display: none; }
 }
 
 /* Commande phare : phares sans prix d'achat encadrés en rouge (même carte, seule la couleur du cadre change) */
-.carte.cadre-sans-prix { border-color: var(--rouge); box-shadow: 0 0 0 1px var(--rouge); }
+.carte.cadre-sans-prix { border-color: var(--rouge); }
