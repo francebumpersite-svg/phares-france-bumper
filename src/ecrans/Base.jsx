@@ -365,12 +365,7 @@ export default function Base({ mode }) {
                 mode === 'commande' ? (
                   <>
                     <Quantite phare={p} modifiable={admin} />
-                    {voitPrix && etatPrix(p) !== 'ok' && (
-                      <div className={`pastille ${etatPrix(p) === 'sans' ? 'p-rouge' : 'p-orange'}`} style={{ marginTop: 6, display: 'inline-block' }}>
-                        {etatPrix(p) === 'sans' ? '🚫 Pas de prix' : '⚠️ Plusieurs prix'}
-                      </div>
-                    )}
-                    {voitPrix && <BoutonPrix phare={p} />}
+                    {d.profil?.role === 'chine' && <BoutonPrix phare={p} />}
                   </>
                 ) : null
               }
