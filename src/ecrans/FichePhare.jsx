@@ -261,6 +261,10 @@ export default function FichePhare({ phare, initial, onFermer, onEnregistre }) {
     const ligne = {
       ...reste,
       marque: p.marque.trim(),
+      // pas d'espace en trop au début ou à la fin (sinon le phare part dans un autre choix du sélecteur)
+      modele: p.modele?.trim() || p.modele,
+      annees: p.annees?.trim() || p.annees,
+      type_eclairage: p.type_eclairage?.trim() || p.type_eclairage,
       quantite: qte(p)
     };
     const prive = admin

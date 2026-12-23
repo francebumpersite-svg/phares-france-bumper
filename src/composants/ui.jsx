@@ -336,13 +336,17 @@ export function Vide({ titre, texte }) {
 export function useFiltres(phares) {
   const [f, setF] = useState({ q: '', marque: '', modele: '', annee: '', cote: '' });
   const marques = useMemo(() => [...new Set(phares.map((p) => p.marque).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'fr')), [phares]);
-  const modeles = useMemo(
-    () =>
-      [...new Set(phares.filter((p) => !f.marque || p.marque === f.marque).map((p) => p.modele).filter(Boolean))].sort((a, b) =>
-        a.localeCompare(b, 'fr')
-      ),
-    [phares, f.marque]
-  );
+  // Un même modèle écrit avec une majuscule ou un espace en plus (« w177 » / « W177 ») ne fait qu'un choix
+  const cleModele = (m) => normaliser(m).replace(/\s+/g, ' ').trim();
+  const modeles = useMemo(() => {
+    const vus = new Map();
+    for (const p of phares) {
+      if ((f.marque && p.marque !== f.marque) || !p.modele?.trim()) continue;
+      const k = cleModele(p.modele);
+      if (!vus.has(k)) vus.set(k, p.modele.trim());
+    }
+    return [...vus.values()].sort((a, b) => a.localeCompare(b, 'fr'));
+  }, [phares, f.marque]);
   const annees = useMemo(() => {
     const s = new Set();
     for (const p of phares) {
@@ -355,7 +359,7 @@ export function useFiltres(phares) {
     const q = normaliser(f.q);
     return phares.filter((p) => {
       if (f.marque && p.marque !== f.marque) return false;
-      if (f.modele && p.modele !== f.modele) return false;
+      if (f.modele && cleModele(p.modele) !== cleModele(f.modele)) return false;
       if (f.cote && p.cote !== f.cote && !(p.cote === 'paire')) return false;
       if (f.annee) {
         const r = plageAnnees(p.annees);
