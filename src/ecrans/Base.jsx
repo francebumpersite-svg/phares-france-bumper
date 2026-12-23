@@ -4,6 +4,7 @@ import { supabase } from '../lib/supabase.js';
 import { libelleCote, margeMarche, niveauMarge, nombre, normaliser, qte, refListe } from '../lib/outils.js';
 import { DeuxMontants, FicheCommande } from './Acomptes.jsx';
 import { changesEnCache, notreTaux, tauxEnCache } from '../lib/taux.js';
+import { rechargerApresMiseAJour } from '../lib/miseAJour.js';
 import Corbeille from '../composants/Corbeille.jsx';
 import ImportPdfPhares from '../composants/ImportPdfPhares.jsx';
 import { BarreFiltres, Champ, ChampRefs, Feuille, Interrupteur, Segments, Vide, Vignette, useFiltres } from '../composants/ui.jsx';
@@ -1805,6 +1806,7 @@ async function listePdf(phares, setEtat, avecRef = true, prix = null, totalSeul 
     return { fichiers: [fichier], texte: null, titre: nom, pdf: true };
   } catch (e) {
     setEtat('');
+    if (rechargerApresMiseAJour(e)) return null;
     window.alert(`Le PDF n'a pas pu être créé : ${e.message || e}`);
     return null;
   }
@@ -2014,6 +2016,7 @@ async function listePdfImpression(phares, setEtat, avecRef = true, prix = null, 
     return { fichiers: [fichier], texte: null, titre: nom, pdf: true };
   } catch (e) {
     setEtat('');
+    if (rechargerApresMiseAJour(e)) return null;
     window.alert(`Le PDF à imprimer n'a pas pu être créé : ${e.message || e}`);
     return null;
   }
