@@ -159,7 +159,8 @@ export default function Base({ mode }) {
   // sans prix d'achat en tête, puis tous les autres (ordre par modèle gardé)
   const affichage = useMemo(() => {
     if (mode !== 'commande' || !voitPrix || triMarge) return liste;
-    const sans = (p) => (etatPrix(p) === 'sans' ? 0 : 1);
+    // seulement les phares vraiment commandés (quantité 1 ou plus) sans prix
+    const sans = (p) => (etatPrix(p) === 'sans' && qte(p) > 0 ? 0 : 1);
     return liste.map((p, i) => [p, i]).sort((a, b) => sans(a[0]) - sans(b[0]) || a[1] - b[1]).map((x) => x[0]);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [liste, mode, voitPrix, triMarge, d.prive]);
@@ -360,7 +361,7 @@ export default function Base({ mode }) {
               onOuvrir={(x) => setFiche({ phare: x })}
               selection={cochable ? selection : null}
               onSelection={cochable ? basculer : null}
-              classe={mode === 'commande' && voitPrix && etatPrix(p) === 'sans' ? 'cadre-sans-prix' : ''}
+              classe={mode === 'commande' && voitPrix && etatPrix(p) === 'sans' && qte(p) > 0 ? 'cadre-sans-prix' : ''}
               extra={
                 mode === 'commande' ? (
                   <>
