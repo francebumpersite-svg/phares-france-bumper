@@ -132,14 +132,29 @@ export default function Base({ mode }) {
   const [triMarge, setTriMarge] = useState(false);
   const voitMarge = ['admin', 'chine'].includes(d.profil?.role) && mode === 'commande';
   const frais = d.reglages?.frais_arrivee ?? 15;
+  // Commande phare (patron et Moussa) : retrouver vite les phares sans prix d'achat
+  const [filtrePrix, setFiltrePrix] = useState('tous');
+  const etatPrix = (p) => {
+    const pv = d.prive?.[p.id];
+    if (pv?.prix_achat != null || pv?.prix_achat_rmb != null) return 'ok';
+    return pv?.prix_achat_variantes ? 'plusieurs' : 'sans';
+  };
+  const comptePrix = useMemo(() => {
+    const c = { sans: 0, plusieurs: 0 };
+    if (mode === 'commande' && voitPrix) for (const p of filtre.filtres) if (etatPrix(p) !== 'ok') c[etatPrix(p)] += 1;
+    return c;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mode, voitPrix, filtre.filtres, d.prive]);
   const liste = useMemo(() => {
-    if (!voitMarge) return filtre.filtres;
-    const m = (p) => margeMarche(d.prive[p.id], frais);
     let l = filtre.filtres;
+    if (mode === 'commande' && voitPrix && filtrePrix !== 'tous') l = l.filter((p) => etatPrix(p) === filtrePrix);
+    if (!voitMarge) return l;
+    const m = (p) => margeMarche(d.prive[p.id], frais);
     if (filtreMarge !== 'toutes') l = l.filter((p) => (niveauMarge(m(p)) || 'aucune') === filtreMarge);
     if (triMarge) l = [...l].sort((a, b) => (m(b) ?? -9) - (m(a) ?? -9));
     return l;
-  }, [voitMarge, filtre.filtres, filtreMarge, triMarge, d.prive, frais]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [voitMarge, filtre.filtres, filtreMarge, triMarge, d.prive, frais, filtrePrix, mode, voitPrix]);
   const visibles = liste.slice(0, limite);
   // Envoi : les phares cochés s'il y en a, sinon toute la liste affichée
   // Les phares à quantité 0 restent dans la liste mais ne partent ni chez le fournisseur ni dans le PDF
@@ -188,6 +203,26 @@ export default function Base({ mode }) {
                 <small>{prixTotal ? 'Total affiché ci-dessous et ajouté à la liste et au PDF envoyés' : 'Total caché, pas envoyé'}</small>
               </span>
               <Interrupteur actif={prixTotal} label="Afficher le prix total en yuans et en euros" onChange={setPrixTotal} />
+            </div>
+          )}
+          {phares.length > 0 && voitPrix && (
+            <div className="bloc" style={{ marginBottom: 10 }}>
+              <div className="lab">Prix d’achat</div>
+              <Segments
+                petit
+                valeur={filtrePrix}
+                onChange={setFiltrePrix}
+                options={[
+                  ['tous', 'Tous'],
+                  ['sans', `🚫 Sans prix (${comptePrix.sans})`],
+                  ['plusieurs', `⚠️ Plusieurs prix (${comptePrix.plusieurs})`]
+                ]}
+              />
+              {filtrePrix !== 'tous' && (
+                <div className="aide" style={{ margin: '6px 0 0' }}>
+                  Seuls ces phares sont affichés. Appuie sur « 💴 Ajouter un prix » sous chaque phare, puis reviens sur « Tous ».
+                </div>
+              )}
             </div>
           )}
           {phares.length > 0 && voitPrix && prixTotal && <BlocTotal t={totalPrix(aEnvoyer, d.prive)} selection={selection.size > 0} />}
@@ -321,7 +356,12 @@ export default function Base({ mode }) {
                 mode === 'commande' ? (
                   <>
                     <Quantite phare={p} modifiable={admin} />
-                    {d.profil?.role === 'chine' && <BoutonPrix phare={p} />}
+                    {voitPrix && etatPrix(p) !== 'ok' && (
+                      <div className={`pastille ${etatPrix(p) === 'sans' ? 'p-rouge' : 'p-orange'}`} style={{ marginTop: 6, display: 'inline-block' }}>
+                        {etatPrix(p) === 'sans' ? '🚫 Pas de prix' : '⚠️ Plusieurs prix'}
+                      </div>
+                    )}
+                    {voitPrix && <BoutonPrix phare={p} />}
                   </>
                 ) : null
               }
