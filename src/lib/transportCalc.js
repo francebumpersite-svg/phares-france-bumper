@@ -156,6 +156,8 @@ export function calculerExpedition(caissesBrutes, cfg = {}, opts = {}) {
   let prix = null;
   let quantiteTarif = null;
   let manque = false;
+  let simulation = false;
+  const simu = nombre(opts.tarifSimulation);
   const grille = cfg.grille || [];
   if (facturation === 'forfait') {
     fret = nombre(cfg.forfait);
@@ -171,7 +173,12 @@ export function calculerExpedition(caissesBrutes, cfg = {}, opts = {}) {
       const t = trouverTranche(grille, c.facturable);
       c.tranche = t;
       c.prix = t ? nombre(t.prix) : null;
-      if (!t) {
+      if (c.prix == null && simu != null) {
+        c.prix = simu;
+        simulation = true;
+        alertes.push(t ? `Tarif à renseigner pour la tranche « ${texteTranche(t, unite)} » : tarif de simulation utilisé.` : `Caisse ${c.numero || ''} : aucune tranche de tarif pour ${fmtN(c.facturable)} ${unite} : tarif de simulation utilisé.`);
+        fret += c.nb * c.facturable * c.prix;
+      } else if (!t) {
         manque = true;
         alertes.push(`Caisse ${c.numero || ''} : aucune tranche de tarif pour ${fmtN(c.facturable)} ${unite}.`);
       } else if (c.prix == null) {
@@ -190,7 +197,19 @@ export function calculerExpedition(caissesBrutes, cfg = {}, opts = {}) {
     quantiteTarif = facturableTotal + (trancheSur === 'cumul' ? n0(opts.cumul) : 0);
     tranche = trouverTranche(grille, quantiteTarif);
     prix = tranche ? nombre(tranche.prix) : null;
-    if (!grille.length) {
+    if (prix == null && simu != null) {
+      // Tarif de simulation : seulement quand la grille ne donne pas de prix, jamais présenté comme confirmé
+      prix = simu;
+      simulation = true;
+      alertes.push(
+        !grille.length
+          ? 'Aucune grille de tarifs : tarif de simulation utilisé.'
+          : tranche
+            ? `Tarif à renseigner pour la tranche « ${texteTranche(tranche, unite)} » : tarif de simulation utilisé.`
+            : `Aucune tranche de tarif pour ${fmtN(quantiteTarif)} ${unite} : tarif de simulation utilisé.`
+      );
+      fret = facturableTotal * prix;
+    } else if (!grille.length) {
       manque = true;
       alertes.push('Aucune grille de tarifs dans la fiche du transporteur.');
     } else if (!tranche) {
@@ -301,6 +320,8 @@ export function calculerExpedition(caissesBrutes, cfg = {}, opts = {}) {
     parPhareEur: versEur(parPhare),
     parMarchandise: !phares && nbMarch > 0 && total != null ? total / nbMarch : null,
     manque,
+    simulation,
+    tarifSimulation: simu,
     incertain,
     alertes
   };

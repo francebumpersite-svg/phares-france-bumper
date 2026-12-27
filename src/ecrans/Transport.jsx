@@ -50,7 +50,7 @@ function volumeUnite(c) {
 export function calculTransport(t) {
   // Expédition faite avec le calculateur : tarifs gardés avec elle (t.config)
   if (t.config) {
-    const r = calculerExpedition(t.colis || [], t.config, { taux: t.taux, cumul: t.cumul, fraisSupp: t.frais_supp, affectation: t.affectation, date: t.date_enlevement });
+    const r = calculerExpedition(t.colis || [], t.config, { taux: t.taux, cumul: t.cumul, fraisSupp: t.frais_supp, affectation: t.affectation, date: t.date_enlevement, tarifSimulation: t.tarif_simulation });
     const reelR = n2(t.cout_reel_rmb);
     const reelE = n2(t.cout_reel_eur);
     const taux = n2(t.taux);
@@ -1034,7 +1034,7 @@ function DetailTransport({ t, transporteurs, onFermer, onChange, onCalculateur, 
       </div>
 
       <div className="deux" style={{ marginTop: 14 }}>
-        <button type="button" className="btn" onClick={() => (t.config ? onCalculateur(t) : setModifier(true))}>
+        <button type="button" className="btn" onClick={() => onCalculateur(t)}>
           Modifier l’expédition
         </button>
         <button type="button" className="btn" onClick={() => onDupliquer(t)}>
@@ -1042,9 +1042,9 @@ function DetailTransport({ t, transporteurs, onFermer, onChange, onCalculateur, 
         </button>
       </div>
       {!t.config && (
-        <button type="button" className="btn" style={{ width: '100%', marginTop: 8 }} onClick={() => onCalculateur(t)}>
-          🧮 Recalculer avec le calculateur (tarifs d’un transporteur)
-        </button>
+        <div className="bandeau" style={{ marginTop: 8 }}>
+          Ancien calcul (prix au kg × poids réel). Appuie sur « Modifier l’expédition » pour le refaire avec le poids facturable du transporteur.
+        </div>
       )}
       <button type="button" className="btn btn-danger" style={{ width: '100%', marginTop: 8 }} onClick={supprimer}>
         Supprimer l’expédition

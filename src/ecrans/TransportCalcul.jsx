@@ -448,6 +448,8 @@ export function Calculateur({ t, copie, transporteurs, tauxDefaut, onEnregistre,
   const [suivi, setSuivi] = useState(t?.numero_suivi || '');
   const [note, setNote] = useState(src?.note || '');
   const [cumul, setCumul] = useState(txt(src?.cumul));
+  // Tarif de simulation : seulement si la grille n'a pas de prix pour la tranche (ancien transport : son prix au kg)
+  const [simu, setSimu] = useState(txt(src?.tarif_simulation ?? (src && !src.config ? src.prix_kg_rmb : null)));
   const [fraisSupp, setFraisSupp] = useState(() => (src?.frais_supp || []).map((x) => ({ id: uid(), libelle: x.libelle || '', montant: txt(x.montant) })));
   const [aff, setAff] = useState(() => ({ mode: src?.affectation?.mode || 'aucune', valeur: txt(src?.affectation?.valeur) }));
   const [caisses, setCaisses] = useState(() => (src?.colis?.length ? src.colis.map((c, i) => versTexte({ ...caisseVide(i + 1), ...c, id: copie ? uid() : c.id || uid() })) : [caisseVide(1)]));
@@ -481,12 +483,13 @@ export function Calculateur({ t, copie, transporteurs, tauxDefaut, onEnregistre,
   const opts = {
     taux: nombre(taux),
     cumul: nombre(cumul),
+    tarifSimulation: nombre(simu),
     date,
     fraisSupp: fraisSupp.map((x) => ({ libelle: x.libelle, montant: x.montant })),
     affectation: aff
   };
-  const r = useMemo(() => (cfg ? calculerExpedition(caisses, cfg, opts) : null), [caisses, cfg, taux, cumul, date, fraisSupp, aff]);
-  const cmp = useMemo(() => (cfg ? comparerMarchandises(caisses, cfg, opts) : null), [caisses, cfg, taux, cumul, date, fraisSupp]);
+  const r = useMemo(() => (cfg ? calculerExpedition(caisses, cfg, opts) : null), [caisses, cfg, taux, cumul, date, fraisSupp, aff, simu]);
+  const cmp = useMemo(() => (cfg ? comparerMarchandises(caisses, cfg, opts) : null), [caisses, cfg, taux, cumul, date, fraisSupp, simu]);
   const unite = r?.unite || 'kg';
 
   const majCaisse = (id, champs) => setCaisses((l) => l.map((c) => (c.id === id ? { ...c, ...champs } : c)));
@@ -539,6 +542,7 @@ export function Calculateur({ t, copie, transporteurs, tauxDefaut, onEnregistre,
       phares: r.phares,
       nbMarch: r.nbMarch,
       tranche: r.tranche ? texteTranche(r.tranche, r.unite) : null,
+      simulation: r.simulation,
       prix: r.prix,
       fret: r.fret,
       frais: r.frais,
@@ -567,6 +571,7 @@ export function Calculateur({ t, copie, transporteurs, tauxDefaut, onEnregistre,
       taux: nul(taux),
       config: cfg,
       cumul: nul(cumul),
+      tarif_simulation: nul(simu),
       frais_supp: fraisSupp.filter((x) => x.libelle.trim() || x.montant !== '').map((x) => ({ libelle: x.libelle.trim() || 'Frais', montant: nul(x.montant) })),
       affectation: aff.mode !== 'aucune' ? { mode: aff.mode, valeur: nul(aff.valeur) } : null,
       colis,
@@ -657,6 +662,12 @@ export function Calculateur({ t, copie, transporteurs, tauxDefaut, onEnregistre,
                 <input inputMode="decimal" value={taux} onChange={(e) => setTaux(e.target.value)} placeholder="Ex. 7,11" />
               </Champ>
             </div>
+            <Champ
+              label={`Tarif de simulation (${cfg?.devise === 'EUR' ? '€' : '¥'}/${cfg?.facturation === 'cbm' ? 'm³' : 'kg'}, facultatif)`}
+              aide="Sert seulement si la grille du transporteur n’a pas de prix pour cette tranche. Il n’est jamais considéré comme confirmé."
+            >
+              <input inputMode="decimal" value={simu} onChange={(e) => setSimu(e.target.value)} placeholder="Ex. 16" />
+            </Champ>
             <div className="deux">
               <Champ label="Statut">
                 <select value={statut} onChange={(e) => setStatut(e.target.value)}>
@@ -713,7 +724,8 @@ export function Calculateur({ t, copie, transporteurs, tauxDefaut, onEnregistre,
                   </div>
                   {rc && (
                     <div style={{ fontSize: 13 }}>
-                      Facturable <strong>{unite === 'm³' ? m3(rc.facturable) : kg(rc.facturable)}</strong>
+                      {cfg?.calcul_poids === 'global' ? 'Poids volumétrique' : 'Facturable'}{' '}
+                      <strong>{cfg?.calcul_poids === 'global' ? kg(Math.round(rc.pvol * 1000) / 1000) : unite === 'm³' ? m3(rc.facturable) : kg(rc.facturable)}</strong>
                       {rc.reserve != null && (
                         <>
                           {' '}
@@ -818,8 +830,19 @@ export function Calculateur({ t, copie, transporteurs, tauxDefaut, onEnregistre,
                     )}
                     {rc && (
                       <div className="aide" style={{ margin: 0 }}>
-                        Volume {m3(rc.vol)} · poids volumétrique {kg(Math.round(rc.pvol * 1000) / 1000)} · poids réel {kg(rc.preel)} · facturable{' '}
-                        <strong>{unite === 'm³' ? m3(rc.facturable) : kg(rc.facturable)}</strong>
+                        Volume {m3(rc.vol)} · poids réel {kg(rc.preel)} · poids volumétrique {kg(Math.round(rc.pvol * 1000) / 1000)}
+                        {cfg?.calcul_poids !== 'global' && (
+                          <>
+                            {' '}
+                            · facturable <strong>{unite === 'm³' ? m3(rc.facturable) : kg(rc.facturable)}</strong>
+                          </>
+                        )}
+                        {rc.reserve != null && (
+                          <>
+                            {' '}
+                            · réserve <strong>{kg(Math.round(rc.reserve * 1000) / 1000)}</strong>
+                          </>
+                        )}
                         {rc.cout != null ? (
                           <>
                             {' '}
@@ -915,13 +938,18 @@ function Recapitulatif({ r, cfg, cmp, aff, setAff }) {
       <div className="lab" style={{ marginTop: 0 }}>
         Récapitulatif · estimation {cfg.nom ? `· ${cfg.nom}` : ''}
       </div>
-      <div style={{ background: '#fff5f5', border: '2px solid var(--rouge)', borderRadius: 12, padding: 12, margin: '4px 0 10px' }}>
+      <div style={{ background: '#f4fbf5', border: '2px solid #2b8a3e', borderRadius: 12, padding: 12, margin: '4px 0 10px' }}>
+        {r.simulation && (
+          <div className="pastille p-orange" style={{ display: 'inline-block', marginBottom: 6 }}>
+            Estimation avec tarif de simulation · non confirmé
+          </div>
+        )}
         <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--texte-2)' }}>COÛT TOTAL DU TRANSPORT</div>
         <div style={{ fontSize: 24, fontWeight: 900 }}>{r.total == null ? 'À compléter' : `${yuan(r.totalRmb)} · ${euro(r.totalEur)}`}</div>
         {r.phares > 0 ? (
           <>
             <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--texte-2)', marginTop: 8 }}>COÛT MOYEN PAR PHARE ({fmtAuto(r.phares)} phares)</div>
-            <div style={{ fontSize: 26, fontWeight: 900, color: 'var(--rouge)' }}>{r.parPhare == null ? '—' : `${yuan(r.parPhareRmb)} · ${euro(r.parPhareEur)}`}</div>
+            <div style={{ fontSize: 28, fontWeight: 900, color: '#2b8a3e' }}>{r.parPhare == null ? '—' : `${yuan(r.parPhareRmb)} · ${euro(r.parPhareEur)}`}</div>
           </>
         ) : (
           <div className="aide" style={{ margin: '6px 0 0' }}>
@@ -938,7 +966,8 @@ function Recapitulatif({ r, cfg, cmp, aff, setAff }) {
       ))}
       {ligne('Caisses', fmtAuto(r.nbCaisses))}
       {ligne('Phares', fmtAuto(r.phares))}
-      {Object.entries(r.marchParCat).map(([k, n]) => ligne(`+ ${k}`, fmtAuto(n)))}
+      {ligne('Autres marchandises', fmtAuto(r.nbMarch))}
+      {Object.entries(r.marchParCat).map(([k, n]) => ligne(`  · ${k}`, fmtAuto(n)))}
       {ligne('Volume total', m3(r.vol))}
       {ligne('Poids réel total', kg(Math.round(r.preel * 1000) / 1000))}
       {ligne('Poids volumétrique total', kg(Math.round(r.pvol * 1000) / 1000))}
@@ -947,10 +976,11 @@ function Recapitulatif({ r, cfg, cmp, aff, setAff }) {
         ? ligne('Réserve de poids (sans surcoût)', <span style={{ color: '#2b8a3e', fontWeight: 800 }}>{kg(Math.round(r.reserve * 1000) / 1000)}</span>)
         : r.facturation !== 'reel' && ligne('Réserve de poids', 'le poids ne change pas le prix')}
       {r.facturation !== 'forfait' && ligne('Tranche de tarif', r.tranche ? texteTranche(r.tranche, u) : r.caisses.length > 1 && cfg.tranche_sur === 'caisse' ? 'selon chaque caisse' : '—')}
-      {r.facturation !== 'forfait' && ligne('Tarif', r.prix != null ? `${fmtAuto(r.prix, 4)} ${r.devise === 'EUR' ? '€' : '¥'}/${u}` : '—')}
+      {r.facturation !== 'forfait' && ligne('Tarif applicable', r.prix != null ? `${fmtAuto(r.prix, 4)} ${r.devise === 'EUR' ? '€' : '¥'}/${u}${r.simulation ? ' (simulation)' : ''}` : 'à renseigner')}
       {ligne('Fret', r.fret == null ? 'à compléter' : enDevise(r.fret, r.devise) + (r.minimumApplique ? ' (minimum)' : ''))}
       {r.lignesFrais.map((f) => ligne(f.libelle, enDevise(f.montant, r.devise)))}
-      {ligne('Total', r.total == null ? 'à compléter' : enDevise(r.total, r.devise), true)}
+      {ligne('Coût total', r.total == null ? 'à compléter' : `${yuan(r.totalRmb)}${r.totalEur != null ? ` · ${euro(r.totalEur)}` : ''}`, true)}
+      {r.phares > 0 && r.parPhare != null && ligne('Coût moyen par phare', <span style={{ color: '#2b8a3e' }}>{`${yuan(r.parPhareRmb)}${r.parPhareEur != null ? ` · ${euro(r.parPhareEur)}` : ''}`}</span>, true)}
       {r.reserve != null && (
         <div className="aide" style={{ margin: '4px 0 0' }}>
           La réserve de poids, c’est le poids qu’on peut encore ajouter sans payer plus. Ce n’est pas forcément de la place libre dans la caisse, ni ce qu’elle peut porter.
