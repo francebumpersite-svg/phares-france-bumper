@@ -130,6 +130,41 @@ export default function Base({ mode }) {
   }
   // Prix dans le PDF : seulement pour le patron, désactivé par défaut (la commande fournisseur part sans prix)
   const [avecPrix, setAvecPrix] = useState(false);
+  // PDF avec prix : acomptes de l'onglet Acomptes (choix de la commande, gardé sur l'appareil)
+  const [commandesAcompte, setCommandesAcompte] = useState(null);
+  const [acompteId, setAcompteIdBrut] = useState(() => {
+    try {
+      return localStorage.getItem('commande-acompte-pdf') || '';
+    } catch {
+      return '';
+    }
+  });
+  const setAcompteId = (v) => {
+    setAcompteIdBrut(v);
+    try {
+      localStorage.setItem('commande-acompte-pdf', v);
+    } catch {
+      /* rien */
+    }
+  };
+  useEffect(() => {
+    if (!avecPrix || commandesAcompte) return;
+    supabase
+      .from('commandes_fournisseur')
+      .select('id, titre, fournisseur_nom, liste_id, cree_le, liste:listes_commande(numero), versements:versements_fournisseur(date, montant_rmb, montant_eur, note, cree_le)')
+      .order('cree_le', { ascending: false })
+      .then(({ data }) => {
+        const l = data || [];
+        setCommandesAcompte(l);
+        // Par défaut : la commande la plus récente (si aucun choix gardé, ou choix disparu)
+        setAcompteIdBrut((id) => (id === 'aucun' || l.some((c) => c.id === id) ? id : l[0]?.id || ''));
+      });
+  }, [avecPrix, commandesAcompte]);
+  const acomptePdf = () => {
+    if (!avecPrix || acompteId === 'aucun') return null;
+    const c = (commandesAcompte || []).find((x) => x.id === acompteId);
+    return c ? { versements: c.versements || [] } : null;
+  };
   // Total de la liste en ¥ et en € (patron) — le choix reste mémorisé sur l'appareil
   const [prixTotal, setPrixTotalBrut] = useState(() => {
     try {
@@ -240,6 +275,22 @@ export default function Base({ mode }) {
               <Interrupteur actif={avecPrix} label="Mettre les prix d'achat dans le PDF" onChange={setAvecPrix} />
             </div>
           )}
+          {phares.length > 0 && voitPrix && avecPrix && commandesAcompte?.length > 0 && (
+            <Champ label="Acomptes à mettre dans le PDF avec prix (onglet Acomptes)">
+              <select value={acompteId} onChange={(e) => setAcompteId(e.target.value)}>
+                <option value="aucun">Aucun acompte</option>
+                {commandesAcompte.map((c) => {
+                  const paye = (c.versements || []).reduce((n, v) => n + (Number(v.montant_rmb) || 0), 0);
+                  return (
+                    <option key={c.id} value={c.id}>
+                      {[estPatron ? c.fournisseur_nom : null, c.titre, c.liste ? `Réf. ${refListe(c.liste.numero)}` : null].filter(Boolean).join(' · ') || 'Commande'} · {(c.versements || []).length} acompte
+                      {(c.versements || []).length > 1 ? 's' : ''} · {new Intl.NumberFormat('fr-FR').format(paye)} ¥
+                    </option>
+                  );
+                })}
+              </select>
+            </Champ>
+          )}
           {phares.length > 0 && voitPrix && (
             <div className="ligne-r" style={{ marginBottom: 8 }}>
               <span>
@@ -311,7 +362,7 @@ export default function Base({ mode }) {
                   const tot = voitPrix && prixTotal ? totalPrix(envoi, d.prive) : null;
                   setPartage('Enregistrement…');
                   const l = await enregistrerListe(envoi, 'pdf', avecRef);
-                  const pret = await listePdf(envoi, setPartage, avecRef, voitPrix && avecPrix ? d.prive : null, tot, refListe(l?.numero));
+                  const pret = await listePdf(envoi, setPartage, avecRef, voitPrix && avecPrix ? d.prive : null, tot, refListe(l?.numero), voitPrix ? acomptePdf() : null);
                   if (pret) setPret({ ...pret, envoi, type: 'pdf', ref: avecRef, idListe: l?.id, refListe: refListe(l?.numero) });
                   else annulerListe(l?.id);
                 }}
@@ -331,7 +382,7 @@ export default function Base({ mode }) {
                 const tot = voitPrix && prixTotal ? totalPrix(envoi, d.prive) : null;
                 setPartage('Enregistrement…');
                 const l = await enregistrerListe(envoi, 'pdf', avecRef);
-                const pret = await listePdfImpression(envoi, setPartage, avecRef, voitPrix && avecPrix ? d.prive : null, tot, refListe(l?.numero));
+                const pret = await listePdfImpression(envoi, setPartage, avecRef, voitPrix && avecPrix ? d.prive : null, tot, refListe(l?.numero), voitPrix ? acomptePdf() : null);
                 if (pret) setPret({ ...pret, envoi, type: 'pdf', ref: avecRef, idListe: l?.id, refListe: refListe(l?.numero) });
                 else annulerListe(l?.id);
               }}
@@ -1643,7 +1694,175 @@ const nbPdf = (n, dec) =>
 const eurPdf = (n) => `${nbPdf(n, 2)} €`;
 const yuanPdf = (n) => `${nbPdf(n, Number.isInteger(Number(n)) ? 0 : 2)} ¥`;
 
-async function listePdf(phares, setEtat, avecRef = true, prix = null, totalSeul = null, ref = '') {
+// Prix unitaire d'une ligne en ¥ et en € : la monnaie manquante est calculée avec notre taux (jamais comptée à 0)
+function prixLigne(pv) {
+  const taux = notreTaux(changesEnCache())?.EUR?.taux || tauxEnCache()?.CNY || null;
+  if (!pv || (pv.prix_achat == null && pv.prix_achat_rmb == null)) return null;
+  const rmb = pv.prix_achat_rmb != null ? Number(pv.prix_achat_rmb) : taux ? Number(pv.prix_achat) * taux : null;
+  const eur = pv.prix_achat != null ? Number(pv.prix_achat) : taux ? Number(pv.prix_achat_rmb) / taux : null;
+  return { rmb, eur };
+}
+
+// Fin du PDF avec prix : total de la commande, acomptes versés (onglet Acomptes) et reste à payer.
+// acompte : { versements: [{ date, montant_rmb, montant_eur, note }] } ou null. nouvellePage() ajoute une page et renvoie le y de départ.
+function blocFinancier(doc, { y, L, H, m, tot, nbPhares, nbRefs, acompte, nouvellePage }) {
+  const vs = [...(acompte?.versements || [])].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : String(a.cree_le || '') < String(b.cree_le || '') ? -1 : 1));
+  const hTotal = 30;
+  const hAcomptes = acompte ? 14 + (vs.length + 1) * 6.5 + 4 : 0;
+  const hReste = 50;
+  const besoin = hTotal + hAcomptes + hReste;
+  // Jamais coupé entre deux pages : page à part si ça ne tient pas
+  if (y + besoin > H - 10) y = nouvellePage();
+  const w = L - 2 * m;
+  const fmtR = (v) => (v == null ? '—' : yuanPdf(Math.round(v * 100) / 100));
+  const fmtE = (v) => (v == null ? '— (taux manquant)' : eurPdf(v));
+  // 1. Montant total de la commande
+  y += 4;
+  doc.setDrawColor(201, 42, 42);
+  doc.setLineWidth(0.6);
+  doc.line(m, y, L - m, y);
+  doc.setLineWidth(0.2);
+  y += 7;
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(12);
+  doc.setTextColor(17, 17, 17);
+  doc.text('Montant total de la commande', m, y);
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(9.5);
+  doc.setTextColor(70, 70, 70);
+  doc.text(`${nbPhares} phare${nbPhares > 1 ? 's' : ''} · ${nbRefs} référence${nbRefs > 1 ? 's' : ''}`, L - m, y, { align: 'right' });
+  y += 10;
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(20);
+  doc.setTextColor(17, 17, 17);
+  doc.text(fmtR(tot?.yuan), m, y);
+  doc.text(fmtE(tot?.eur), L - m, y, { align: 'right' });
+  y += 5;
+  const [, ligneHors] = lignesTotal(tot);
+  if (ligneHors) {
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(8.5);
+    doc.setTextColor(120, 120, 120);
+    doc.text(doc.splitTextToSize(ligneHors, w)[0], m, y);
+  }
+  y += 4;
+  // 2. Acomptes versés
+  let versR = 0;
+  let versE = 0;
+  let eManque = false;
+  if (acompte) {
+    y += 4;
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(11);
+    doc.setTextColor(17, 17, 17);
+    doc.text('Acomptes versés', m, y);
+    y += 3;
+    const cols = { n: m, date: m + 12, mode: m + 40, rmb: L - m - 48, eur: L - m };
+    doc.setFillColor(235, 235, 235);
+    doc.rect(m, y, w, 6, 'F');
+    doc.setFontSize(8.5);
+    doc.text('N°', cols.n + 1, y + 4.2);
+    doc.text('Date', cols.date, y + 4.2);
+    doc.text('Mode de paiement / libellé', cols.mode, y + 4.2);
+    doc.text('RMB', cols.rmb, y + 4.2, { align: 'right' });
+    doc.text('EUR', cols.eur - 1, y + 4.2, { align: 'right' });
+    y += 6;
+    doc.setFont('helvetica', 'normal');
+    if (!vs.length) {
+      doc.setTextColor(120, 120, 120);
+      doc.text('Aucun acompte versé pour cette commande.', m + 1, y + 4.5);
+      y += 6.5;
+    }
+    for (const [i, v] of vs.entries()) {
+      if (i % 2) {
+        doc.setFillColor(248, 248, 248);
+        doc.rect(m, y, w, 6.5, 'F');
+      }
+      const r = v.montant_rmb != null ? Number(v.montant_rmb) : null;
+      const e = v.montant_eur != null ? Number(v.montant_eur) : null;
+      if (r != null) versR += r;
+      if (e != null) versE += e;
+      else eManque = true;
+      doc.setTextColor(17, 17, 17);
+      doc.text(String(i + 1), cols.n + 1, y + 4.5);
+      doc.text(new Date(`${v.date}T12:00:00`).toLocaleDateString('fr-FR'), cols.date, y + 4.5);
+      doc.text(doc.splitTextToSize(v.note || 'Acompte', cols.rmb - cols.mode - 26)[0], cols.mode, y + 4.5);
+      doc.text(r != null ? fmtR(r) : '—', cols.rmb, y + 4.5, { align: 'right' });
+      doc.text(e != null ? eurPdf(e) : '—', cols.eur - 1, y + 4.5, { align: 'right' });
+      y += 6.5;
+    }
+    doc.setDrawColor(17, 17, 17);
+    doc.line(m, y, L - m, y);
+    doc.setFont('helvetica', 'bold');
+    doc.text('Total versé', cols.date, y + 4.5);
+    doc.text(fmtR(versR), cols.rmb, y + 4.5, { align: 'right' });
+    doc.text(eurPdf(versE) + (eManque ? ' *' : ''), cols.eur - 1, y + 4.5, { align: 'right' });
+    y += 8;
+  }
+  // 3. Récapitulatif financier et reste à payer
+  const totR = tot?.yuan ?? null;
+  const totE = tot?.eur ?? null;
+  const resteR = totR != null ? totR - versR : null;
+  const resteE = totE != null ? totE - versE : null;
+  y += 2;
+  doc.setDrawColor(201, 42, 42);
+  doc.setLineWidth(0.5);
+  doc.roundedRect(m, y, w, hReste - 4, 2, 2, 'S');
+  doc.setLineWidth(0.2);
+  const xr = L - m - 52;
+  const xe = L - m - 4;
+  let yy = y + 6;
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(8.5);
+  doc.setTextColor(120, 120, 120);
+  doc.text('RMB', xr, yy, { align: 'right' });
+  doc.text('EUR', xe, yy, { align: 'right' });
+  yy += 6;
+  doc.setFontSize(10);
+  doc.setTextColor(17, 17, 17);
+  doc.setFont('helvetica', 'normal');
+  doc.text('Total commande', m + 4, yy);
+  doc.text(fmtR(totR), xr, yy, { align: 'right' });
+  doc.text(totE != null ? eurPdf(totE) : '—', xe, yy, { align: 'right' });
+  yy += 6;
+  doc.text('Total des acomptes versés', m + 4, yy);
+  doc.text(fmtR(versR), xr, yy, { align: 'right' });
+  doc.text(eurPdf(versE), xe, yy, { align: 'right' });
+  yy += 9;
+  const solde = resteR != null && Math.abs(resteR) < 0.5;
+  const trop = resteR != null && resteR < -0.5;
+  doc.setFont('helvetica', 'bold');
+  if (solde) {
+    doc.setFontSize(15);
+    doc.setTextColor(43, 138, 62);
+    doc.text('COMMANDE SOLDÉE', m + 4, yy);
+  } else {
+    doc.setFontSize(14);
+    doc.setTextColor(201, 42, 42);
+    doc.text(trop ? 'TROP-PERÇU' : 'RESTE À PAYER', m + 4, yy);
+    doc.setFontSize(15);
+    doc.text(resteR == null ? '—' : fmtR(Math.abs(resteR)), xr, yy, { align: 'right' });
+    doc.text(resteE == null ? '—' : eurPdf(Math.abs(resteE)), xe, yy, { align: 'right' });
+  }
+  // Barre de progression (part réglée, calculée en RMB)
+  const part = totR ? Math.max(0, Math.min(1, versR / totR)) : 0;
+  yy += 5;
+  const bw = w - 8;
+  doc.setFillColor(235, 235, 235);
+  doc.roundedRect(m + 4, yy, bw, 3.5, 1.5, 1.5, 'F');
+  if (part > 0) {
+    if (solde || trop) doc.setFillColor(43, 138, 62);
+    else doc.setFillColor(201, 42, 42);
+    doc.roundedRect(m + 4, yy, Math.max(3, bw * part), 3.5, 1.5, 1.5, 'F');
+  }
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8);
+  doc.setTextColor(90, 90, 90);
+  doc.text(`${totR ? Math.round((versR / totR) * 100) : 0} % réglé${eManque ? ' · * certains acomptes n’ont pas de montant en €' : ''}`, m + 4, yy + 7.5);
+  return y + hReste;
+}
+
+async function listePdf(phares, setEtat, avecRef = true, prix = null, totalSeul = null, ref = '', acompte = null) {
   try {
     setEtat('Création du PDF…');
     const { jsPDF } = await import('jspdf');
@@ -1730,21 +1949,22 @@ async function listePdf(phares, setEtat, avecRef = true, prix = null, totalSeul 
         doc.text(`Réf. ${p.ref_oe || '—'}`, x, y + 19);
       }
       if (prix) {
+        // Prix unitaire à gauche, prix total de la ligne (unitaire × quantité) en gras à droite, en ¥ et en €
         const q = qte(p);
-        let t;
-        if (pv?.prix_achat != null || pv?.prix_achat_rmb != null) {
-          const morceaux = [pv.prix_achat != null ? eurPdf(pv.prix_achat) : null, pv.prix_achat_rmb != null ? yuanPdf(pv.prix_achat_rmb) : null].filter(Boolean);
-          t = `Prix : ${morceaux.join('  ·  ')}`;
-          if (q > 1) {
-            const tot = [pv.prix_achat != null ? eurPdf(pv.prix_achat * q) : null, pv.prix_achat_rmb != null ? yuanPdf(pv.prix_achat_rmb * q) : null].filter(Boolean);
-            t += `   (x${q} = ${tot.join('  ·  ')})`;
-          }
-        } else if (pv?.prix_achat_variantes) t = `Prix : ${pv.prix_achat_variantes}`;
-        else t = 'Prix : —';
-        doc.setFont('helvetica', 'bold');
+        const u = prixLigne(pv);
+        const yP = y + 19 + (avecRef ? 6 : 0);
+        const deux = (r, e) => `${r != null ? yuanPdf(Math.round(r * 100) / 100) : '— ¥'}  ·  ${e != null ? eurPdf(e) : '€ : taux manquant'}`;
         doc.setFontSize(10);
         doc.setTextColor(201, 42, 42);
-        doc.text(doc.splitTextToSize(t, largeur)[0], x, y + 19 + (avecRef ? 6 : 0));
+        if (u) {
+          doc.setFont('helvetica', 'normal');
+          doc.text(`Prix unitaire : ${deux(u.rmb, u.eur)}`, x, yP);
+          doc.setFont('helvetica', 'bold');
+          doc.text(`Prix total : ${deux(u.rmb != null ? u.rmb * q : null, u.eur != null ? u.eur * q : null)}`, x + largeur, yP, { align: 'right' });
+        } else {
+          doc.setFont('helvetica', 'bold');
+          doc.text(doc.splitTextToSize(pv?.prix_achat_variantes ? `Prix : ${pv.prix_achat_variantes}` : 'Prix : —', largeur)[0], x, yP);
+        }
         doc.setTextColor(17, 17, 17);
       }
       // Toutes les photos du phare, avec leur légende (face, arrière, fiche…)
@@ -1780,7 +2000,74 @@ async function listePdf(phares, setEtat, avecRef = true, prix = null, totalSeul 
       }
       y += hBloc;
     }
-    if (tot) {
+    if (prix) {
+      // Récapitulatif des quantités par marque et par modèle (2 colonnes)
+      const recap = qteParMarque(phares);
+      const hl = 4.6;
+      const colL = (L - 2 * marge - 6) / 2;
+      if (y + 20 > H - marge) {
+        doc.addPage();
+        page += 1;
+        entete(page);
+        y = 22;
+      }
+      y += 6;
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(11);
+      doc.setTextColor(17, 17, 17);
+      doc.text('Quantité par marque et par modèle', marge, y);
+      y += 6;
+      let col = 0;
+      let yCol = y;
+      let yMax = y;
+      for (const r of recap) {
+        for (const [k, t] of [[r.nom, r.total], ...r.liste.map((z) => [z.nom, z.total])].entries()) {
+          if (y + hl > H - marge) {
+            if (col === 0) {
+              col = 1;
+              y = yCol;
+            } else {
+              doc.addPage();
+              page += 1;
+              entete(page);
+              col = 0;
+              y = 24;
+              yCol = 24;
+              yMax = 24;
+            }
+          }
+          const xx = marge + col * (colL + 6);
+          doc.setFont('helvetica', k === 0 ? 'bold' : 'normal');
+          doc.setFontSize(k === 0 ? 9.5 : 8.5);
+          doc.setTextColor(17, 17, 17);
+          if (k === 0) {
+            doc.setFillColor(235, 235, 235);
+            doc.rect(xx, y - 3.4, colL, hl, 'F');
+          }
+          doc.text(doc.splitTextToSize(k === 0 ? String(t[0]) : `   ${t[0]}`, colL - 12)[0], xx + 1, y);
+          doc.text(String(t[1]), xx + colL - 1, y, { align: 'right' });
+          y += hl;
+          yMax = Math.max(yMax, y);
+        }
+      }
+      y = yMax;
+      blocFinancier(doc, {
+        y,
+        L,
+        H,
+        m: marge,
+        tot,
+        nbPhares: total,
+        nbRefs: phares.length,
+        acompte,
+        nouvellePage: () => {
+          doc.addPage();
+          page += 1;
+          entete(page);
+          return 22;
+        }
+      });
+    } else if (tot) {
       // Rappel du total en bas de la dernière page
       if (y + 16 > H - marge) {
         doc.addPage();
@@ -1814,7 +2101,7 @@ async function listePdf(phares, setEtat, avecRef = true, prix = null, totalSeul 
 
 // PDF « à imprimer » : un tableau, une ligne par modèle, 10 pages au maximum.
 // Avec une petite photo quand la liste tient en 10 pages comme ça, sinon sans photo (lignes plus fines).
-async function listePdfImpression(phares, setEtat, avecRef = true, prix = null, totalSeul = null, ref = '') {
+async function listePdfImpression(phares, setEtat, avecRef = true, prix = null, totalSeul = null, ref = '', acompte = null) {
   try {
     setEtat('Création du PDF à imprimer…');
     const { jsPDF } = await import('jspdf');
@@ -1847,11 +2134,15 @@ async function listePdfImpression(phares, setEtat, avecRef = true, prix = null, 
     // Colonnes
     const cN = 9;
     const cPhoto = photo ? 17 : 0;
-    const cRef = avecRef ? 38 : 0;
-    const cQte = 13;
-    const cPrix = prix ? 34 : 0;
+    const cRef = avecRef ? (prix ? 30 : 38) : 0;
+    const cQte = prix ? 10 : 13;
+    const cPU = prix ? 27 : 0; // prix unitaire
+    const cPT = prix ? 30 : 0; // prix total de la ligne
+    const cPrix = cPU + cPT;
     const cModele = L - 2 * m - cN - cPhoto - cRef - cQte - cPrix;
     const xs = { n: m, photo: m + cN, modele: m + cN + cPhoto, ref: m + cN + cPhoto + cModele, qte: m + cN + cPhoto + cModele + cRef, prix: m + cN + cPhoto + cModele + cRef + cQte };
+    xs.pu = xs.prix;
+    xs.pt = xs.prix + cPU;
     let page = 1;
     const entete = () => {
       doc.setFillColor(17, 17, 17);
@@ -1877,7 +2168,10 @@ async function listePdfImpression(phares, setEtat, avecRef = true, prix = null, 
       doc.text('Modèle · années · côté · technologie', xs.modele + 1, y + 4.2);
       if (avecRef) doc.text('Réf.', xs.ref + 1, y + 4.2);
       doc.text('Qté', xs.qte + cQte - 1, y + 4.2, { align: 'right' });
-      if (prix) doc.text('Prix', xs.prix + cPrix - 1, y + 4.2, { align: 'right' });
+      if (prix) {
+        doc.text('Prix unitaire', xs.pu + cPU - 1, y + 4.2, { align: 'right' });
+        doc.text('Prix total', xs.pt + cPT - 1, y + 4.2, { align: 'right' });
+      }
       return y + 6;
     };
     entete();
@@ -1943,13 +2237,30 @@ async function listePdfImpression(phares, setEtat, avecRef = true, prix = null, 
       doc.text(String(qte(p)), xs.qte + cQte - 1, mil, { align: 'right' });
       if (prix) {
         const pv = prix[p.id];
-        const t =
-          pv?.prix_achat != null || pv?.prix_achat_rmb != null
-            ? [pv.prix_achat_rmb != null ? yuanPdf(pv.prix_achat_rmb) : null, pv.prix_achat != null ? eurPdf(pv.prix_achat) : null].filter(Boolean).join(' · ')
-            : pv?.prix_achat_variantes || '—';
-        doc.setFont('helvetica', 'normal');
-        doc.setTextColor(17, 17, 17);
-        doc.text(doc.splitTextToSize(t, cPrix - 2)[0], xs.prix + cPrix - 1, mil, { align: 'right' });
+        const u = prixLigne(pv);
+        const q = qte(p);
+        const deuxLignes = hLigne >= 8;
+        const ecrire = (r, e, xDroite, larg, gras) => {
+          doc.setFont('helvetica', gras ? 'bold' : 'normal');
+          doc.setTextColor(17, 17, 17);
+          const tr = r != null ? yuanPdf(Math.round(r * 100) / 100) : '—';
+          const te = e != null ? eurPdf(e) : '€ ?';
+          if (deuxLignes) {
+            doc.text(tr, xDroite, y + hLigne / 2 - 0.6, { align: 'right' });
+            doc.setFontSize(fs - 0.5);
+            doc.setTextColor(90, 90, 90);
+            doc.text(te, xDroite, y + hLigne / 2 + 3.2, { align: 'right' });
+            doc.setFontSize(fs);
+          } else doc.text(doc.splitTextToSize(`${tr} · ${te}`, larg - 2)[0], xDroite, mil, { align: 'right' });
+        };
+        if (u) {
+          ecrire(u.rmb, u.eur, xs.pu + cPU - 1, cPU, false);
+          ecrire(u.rmb != null ? u.rmb * q : null, u.eur != null ? u.eur * q : null, xs.pt + cPT - 1, cPT, true);
+        } else {
+          doc.setFont('helvetica', 'normal');
+          doc.setTextColor(17, 17, 17);
+          doc.text(doc.splitTextToSize(pv?.prix_achat_variantes || '—', cPU + cPT - 2)[0], xs.pt + cPT - 1, mil, { align: 'right' });
+        }
       }
       doc.setDrawColor(225, 225, 225);
       doc.line(m, y + hLigne, L - m, y + hLigne);
@@ -2002,10 +2313,31 @@ async function listePdfImpression(phares, setEtat, avecRef = true, prix = null, 
         y += hl;
       }
     }
+    pagesTableau = doc.getNumberOfPages();
+    if (prix) {
+      blocFinancier(doc, {
+        y: y + 2,
+        L,
+        H,
+        m,
+        tot,
+        nbPhares: total,
+        nbRefs: phares.length,
+        acompte,
+        nouvellePage: () => {
+          doc.addPage();
+          page += 1;
+          entete();
+          return 20;
+        }
+      });
+    }
     return doc;
     };
+    let pagesTableau = 0;
     let doc = await dessiner(hLigne, photo);
-    for (let essai = 0; essai < 5 && doc.getNumberOfPages() > PAGES; essai++) {
+    // Le récapitulatif financier peut avoir sa propre page en plus des 10 pages du tableau
+    for (let essai = 0; essai < 5 && pagesTableau > PAGES; essai++) {
       photo = false;
       hLigne = Math.max(4.2, Math.min(hLigne, 8.5) * 0.85);
       doc = await dessiner(hLigne, photo);
