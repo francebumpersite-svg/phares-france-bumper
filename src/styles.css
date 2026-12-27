@@ -491,3 +491,12 @@ body:has(.visionneuse, .etq-plein) .fleches-page { display: none; }
 
 /* Commande phare : phares sans prix d'achat encadrés en rouge (même carte, seule la couleur du cadre change) */
 .carte.cadre-sans-prix { border-color: var(--rouge); }
+
+/* Transport › Calculateur : caisses à gauche, récapitulatif à droite sur ordinateur */
+.calc-large { position: relative; width: min(1180px, calc(100vw - 24px)); left: 50%; transform: translateX(-50%); }
+.calc-grille { display: grid; gap: 12px; }
+.calc-grille > div { min-width: 0; }
+@media (min-width: 980px) {
+  .calc-grille { grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); align-items: start; }
+  .calc-recap { position: sticky; top: 8px; max-height: calc(100vh - 16px); overflow-y: auto; }
+}

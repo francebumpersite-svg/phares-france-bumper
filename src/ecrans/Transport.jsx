@@ -7,6 +7,8 @@ import { changesEnCache, notreTaux, tauxEnCache } from '../lib/taux.js';
 import { Champ, Feuille, PhotoGrande, Segments, Vide } from '../composants/ui.jsx';
 import { DeuxMontants } from './Acomptes.jsx';
 import { compresserPhoto, lienGoogle, refListe, uid } from '../lib/outils.js';
+import { calculerExpedition } from '../lib/transportCalc.js';
+import { Calculateur, ListeTransporteurs } from './TransportCalcul.jsx';
 
 const n2 = (v) => (v === '' || v == null || Number.isNaN(Number(String(v).replace(',', '.'))) ? null : Math.round(Number(String(v).replace(',', '.')) * 100) / 100);
 const num = (v) => n2(v) || 0;
@@ -19,17 +21,18 @@ const aujourdhui = () => new Date().toISOString().slice(0, 10);
 const dateFr = (d) => (d ? new Date(`${d}T12:00:00`).toLocaleDateString('fr-FR') : '');
 const txt = (v) => (v == null ? '' : String(v));
 
-function tauxEurYuan() {
+export function tauxEurYuan() {
   return notreTaux(changesEnCache())?.EUR?.taux || tauxEnCache()?.CNY || null;
 }
 
 export const STATUTS_TRANSPORT = {
+  simulation: 'Simulation',
   preparation: 'En préparation',
   enleve: 'Enlevé',
   en_route: 'En route',
   arrive: 'Arrivé'
 };
-const COULEUR_STATUT = { preparation: '', enleve: 'p-orange', en_route: 'p-orange', arrive: 'p-vert' };
+const COULEUR_STATUT = { simulation: '', preparation: '', enleve: 'p-orange', en_route: 'p-orange', arrive: 'p-vert' };
 
 export const TYPES_COLIS = { carton: 'Carton', caisse: 'Caisse', palette: 'Palette', conteneur: 'Conteneur' };
 // Volume intérieur habituel des conteneurs (m³) quand on ne tape pas les dimensions
@@ -45,6 +48,30 @@ function volumeUnite(c) {
 
 // Totaux calculés automatiquement à partir des colis et du prix au kg
 export function calculTransport(t) {
+  // Expédition faite avec le calculateur : tarifs gardés avec elle (t.config)
+  if (t.config) {
+    const r = calculerExpedition(t.colis || [], t.config, { taux: t.taux, cumul: t.cumul, fraisSupp: t.frais_supp, affectation: t.affectation, date: t.date_enlevement });
+    const reelR = n2(t.cout_reel_rmb);
+    const reelE = n2(t.cout_reel_eur);
+    const taux = n2(t.taux);
+    const reel = reelR != null || reelE != null;
+    const prixRmb = reel ? (reelR ?? (taux && reelE != null ? reelE * taux : null)) : (r.totalRmb ?? n2(t.cout_estime_rmb));
+    const prixEur = reel ? (reelE ?? (taux && reelR != null ? reelR / taux : null)) : (r.totalEur ?? n2(t.cout_estime_eur));
+    return {
+      nb: r.nbCaisses,
+      poids: r.preel,
+      volume: r.vol,
+      phares: r.phares,
+      pareChocs: 0,
+      autres: r.nbMarch,
+      articles: r.phares + r.nbMarch,
+      parType: { caisse: r.nbCaisses },
+      prixRmb,
+      prixEur,
+      reel,
+      r
+    };
+  }
   const colis = t.colis || [];
   let nb = 0;
   let poids = 0;
@@ -134,9 +161,15 @@ export default function Transport() {
   const [transports, setTransports] = useState(null);
   const [transporteurs, setTransporteurs] = useState([]);
   const [erreur, setErreur] = useState('');
+  const [section, setSection] = useState('expeditions');
   const [vue, setVue] = useState('en_cours');
+  const [recherche, setRecherche] = useState('');
+  const [filtreTr, setFiltreTr] = useState('');
   const [ouvert, setOuvert] = useState(null);
   const [nouveau, setNouveau] = useState(false);
+  // Calculateur : { t } pour modifier, { copie } pour dupliquer, {} pour une nouvelle expédition
+  const [calcul, setCalcul] = useState({});
+  const [cleCalcul, setCleCalcul] = useState(0);
 
   async function charger() {
     const [t, tr] = await Promise.all([
@@ -155,90 +188,187 @@ export default function Transport() {
     charger();
   }, []);
 
+  function ouvrirCalcul(etat) {
+    setCalcul(etat);
+    setCleCalcul((k) => k + 1);
+    setOuvert(null);
+    setSection('calculateur');
+    window.scrollTo(0, 0);
+  }
+
   const avecBilan = useMemo(() => (transports || []).map((t) => ({ ...t, b: bilan(t) })), [transports]);
   const enCours = avecBilan.filter((t) => t.statut !== 'arrive' || !t.b.solde);
-  const liste = avecBilan.filter((t) => (vue === 'en_cours' ? t.statut !== 'arrive' || !t.b.solde : vue === 'termines' ? t.statut === 'arrive' && t.b.solde : true));
-  const resteRmb = avecBilan.reduce((s, t) => s + Math.max(0, t.b.resteRmb || 0), 0);
-  const resteEur = avecBilan.reduce((s, t) => s + Math.max(0, t.b.resteEur || 0), 0);
+  const cherche = recherche.trim().toLowerCase();
+  const liste = avecBilan.filter((t) => {
+    if (vue === 'en_cours' ? !(t.statut !== 'arrive' || !t.b.solde) : vue === 'termines' ? !(t.statut === 'arrive' && t.b.solde) : false) return false;
+    if (filtreTr && (t.transporteur_id || t.transporteur_nom) !== filtreTr) return false;
+    if (cherche && ![t.numero, t.titre, t.transporteur_nom, t.numero_suivi, t.destination, t.lieu_enlevement, t.note, t.liste ? refListe(t.liste.numero) : ''].join(' ').toLowerCase().includes(cherche)) return false;
+    return true;
+  });
+  const aPayer = avecBilan.filter((x) => x.statut !== 'simulation');
+  const resteRmb = aPayer.reduce((s, x) => s + Math.max(0, x.b.resteRmb || 0), 0);
+  const resteEur = aPayer.reduce((s, x) => s + Math.max(0, x.b.resteEur || 0), 0);
   const t = ouvert && avecBilan.find((x) => x.id === ouvert);
+  const nomsTransporteurs = useMemo(() => {
+    const m = new Map();
+    for (const x of transporteurs) m.set(x.id, x.nom);
+    for (const x of avecBilan) if (!x.transporteur_id && x.transporteur_nom) m.set(x.transporteur_nom, x.transporteur_nom);
+    return [...m.entries()];
+  }, [transporteurs, avecBilan]);
 
   return (
     <>
       <div className="outils">
         <Segments
-          valeur={vue}
-          onChange={setVue}
+          valeur={section}
+          onChange={(v) => {
+            if (v === 'calculateur' && section !== 'calculateur') ouvrirCalcul({});
+            else setSection(v);
+          }}
           options={[
-            ['en_cours', `En cours (${enCours.length})`],
-            ['termines', `Terminés (${avecBilan.length - enCours.length})`],
-            ['tous', 'Tous']
+            ['expeditions', `Expéditions (${avecBilan.length})`],
+            ['transporteurs', `Transporteurs (${transporteurs.length})`],
+            ['calculateur', 'Calculateur']
           ]}
         />
+        {section === 'expeditions' && (
+          <Segments
+            petit
+            valeur={vue}
+            onChange={setVue}
+            options={[
+              ['en_cours', `En cours (${enCours.length})`],
+              ['termines', `Terminés (${avecBilan.length - enCours.length})`],
+              ['tous', 'Tous']
+            ]}
+          />
+        )}
       </div>
       <main>
         {erreur && <div className="bandeau erreur">Chargement impossible : {erreur}</div>}
-        {(resteRmb > 0.5 || resteEur > 0.5) && (
-          <div className="bloc" style={{ marginBottom: 10 }}>
-            <div className="lab">Reste à payer aux transporteurs</div>
-            <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', fontSize: 22, fontWeight: 800 }}>
-              <span>{yuan(resteRmb)}</span>
-              <span>{euro(resteEur)}</span>
-            </div>
-          </div>
+        {section === 'transporteurs' && <ListeTransporteurs transporteurs={transporteurs} onChange={charger} />}
+        {section === 'calculateur' && (
+          <Calculateur
+            key={cleCalcul}
+            t={calcul.t}
+            copie={calcul.copie}
+            transporteurs={transporteurs}
+            tauxDefaut={tauxEurYuan() ? Math.round(tauxEurYuan() * 10000) / 10000 : null}
+            onAnnuler={() => {
+              const retour = calcul.t?.id;
+              setSection('expeditions');
+              if (retour) setOuvert(retour);
+            }}
+            onEnregistre={async (id) => {
+              await charger();
+              setSection('expeditions');
+              setVue('tous');
+              setOuvert(id);
+            }}
+          />
         )}
-        <div className="liste">
-          {liste.map((x) => (
-            <button type="button" className="carte" key={x.id} onClick={() => setOuvert(x.id)} style={{ textAlign: 'left', width: '100%' }}>
-              {x.photos?.[0] && (
-                <div className="vignette" style={{ width: 64, height: 64 }}>
-                  <img src={urlPhoto(x.photos[0])} alt="Colis" loading="lazy" />
-                </div>
-              )}
-              <div className="corps">
-                <div className="titre">{x.titre || (x.liste ? texteListe(x.liste) : 'Transport')}</div>
-                <div className="details">
-                  {x.transporteur_nom || 'Transporteur ?'}
-                  {x.lieu_enlevement || x.destination ? ` · ${x.lieu_enlevement || '?'} → ${x.destination || '?'}` : ''}
-                </div>
-                <div style={{ fontSize: 13, marginTop: 4 }}>
-                  {[texteColis(x.b), x.b.poids ? kg(x.b.poids) : null, x.b.volume ? m3(x.b.volume) : null].filter(Boolean).join(' · ')}
-                </div>
-                {x.b.articles > 0 && <div style={{ fontSize: 13 }}>{texteArticles(x.b)}</div>}
-                {(x.b.prixRmb != null || x.b.prixEur != null) && (
-                  <>
-                    <div style={{ fontSize: 13, marginTop: 4 }}>
-                      Payé <strong>{yuan(x.b.payeRmb)}</strong> · <strong>{euro(x.b.payeEur)}</strong> sur {[x.b.prixRmb != null ? yuan(x.b.prixRmb) : null, x.b.prixEur != null ? euro(x.b.prixEur) : null].filter(Boolean).join(' · ')}
-                    </div>
-                    <Barre part={x.b.part} solde={x.b.solde} />
-                  </>
-                )}
-                <div className="pastilles">
-                  <span className={`pastille ${COULEUR_STATUT[x.statut] || ''}`}>{STATUTS_TRANSPORT[x.statut] || x.statut}</span>
-                  {(x.b.prixRmb != null || x.b.prixEur != null) &&
-                    (x.b.solde ? (
-                      <span className="pastille p-vert">Payé ✓</span>
-                    ) : (
-                      <span className="pastille p-orange">Reste {[x.b.resteRmb != null ? yuan(Math.max(0, x.b.resteRmb)) : null, x.b.resteEur != null ? euro(Math.max(0, x.b.resteEur)) : null].filter(Boolean).join(' · ')}</span>
-                    ))}
-                  {x.numero_suivi && <span className="pastille">Suivi {x.numero_suivi}</span>}
-                  {x.liste && x.titre && <span className="pastille">{texteListe(x.liste)}</span>}
+        {section === 'expeditions' && (
+          <>
+            {(resteRmb > 0.5 || resteEur > 0.5) && (
+              <div className="bloc" style={{ marginBottom: 10 }}>
+                <div className="lab">Reste à payer aux transporteurs</div>
+                <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', fontSize: 22, fontWeight: 800 }}>
+                  <span>{yuan(resteRmb)}</span>
+                  <span>{euro(resteEur)}</span>
                 </div>
               </div>
-            </button>
-          ))}
-        </div>
-        {transports && !liste.length && (
-          <Vide titre={vue === 'termines' ? 'Aucun transport terminé' : 'Aucun transport en cours'} texte="Ajoute un transport : transporteur, enlèvement, destination, colis (poids, dimensions, articles), prix au kg, suivi et photos." />
+            )}
+            <div className="deux" style={{ marginBottom: 8 }}>
+              <input type="search" value={recherche} onChange={(e) => setRecherche(e.target.value)} placeholder="Rechercher (n°, transporteur, suivi…)" aria-label="Rechercher une expédition" />
+              <select value={filtreTr} onChange={(e) => setFiltreTr(e.target.value)} aria-label="Filtrer par transporteur">
+                <option value="">Tous les transporteurs</option>
+                {nomsTransporteurs.map(([k, v]) => (
+                  <option key={k} value={k}>
+                    {v}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="liste">
+              {liste.map((x) => (
+                <button type="button" className="carte" key={x.id} onClick={() => setOuvert(x.id)} style={{ textAlign: 'left', width: '100%' }}>
+                  {x.photos?.[0] && (
+                    <div className="vignette" style={{ width: 64, height: 64 }}>
+                      <img src={urlPhoto(x.photos[0])} alt="Colis" loading="lazy" />
+                    </div>
+                  )}
+                  <div className="corps">
+                    <div className="titre">
+                      {x.numero ? `${x.numero} · ` : ''}
+                      {x.titre || (x.liste ? texteListe(x.liste) : 'Transport')}
+                    </div>
+                    <div className="details">
+                      {x.transporteur_nom || 'Transporteur ?'}
+                      {x.lieu_enlevement || x.destination ? ` · ${x.lieu_enlevement || '?'} → ${x.destination || '?'}` : ''}
+                      {x.date_enlevement ? ` · ${dateFr(x.date_enlevement)}` : ''}
+                    </div>
+                    <div style={{ fontSize: 13, marginTop: 4 }}>
+                      {[texteColis(x.b), x.b.poids ? kg(x.b.poids) : null, x.b.volume ? m3(x.b.volume) : null, x.b.r ? `${x.b.r.unite === 'm³' ? m3(x.b.r.facturable) : kg(x.b.r.facturable)} facturables` : null]
+                        .filter(Boolean)
+                        .join(' · ')}
+                    </div>
+                    {x.b.articles > 0 && <div style={{ fontSize: 13 }}>{texteArticles(x.b)}</div>}
+                    {x.b.r?.parPhare != null && (
+                      <div style={{ fontSize: 13, fontWeight: 700 }}>
+                        Par phare : {yuan(x.b.r.parPhareRmb ?? 0)}
+                        {x.b.r.parPhareEur != null ? ` · ${euro(x.b.r.parPhareEur)}` : ''} (estimation)
+                      </div>
+                    )}
+                    {(x.b.prixRmb != null || x.b.prixEur != null) && x.statut !== 'simulation' && (
+                      <>
+                        <div style={{ fontSize: 13, marginTop: 4 }}>
+                          Payé <strong>{yuan(x.b.payeRmb)}</strong> · <strong>{euro(x.b.payeEur)}</strong> sur {[x.b.prixRmb != null ? yuan(x.b.prixRmb) : null, x.b.prixEur != null ? euro(x.b.prixEur) : null].filter(Boolean).join(' · ')}
+                          {x.b.reel ? ' (facturé)' : x.config ? ' (estimé)' : ''}
+                        </div>
+                        <Barre part={x.b.part} solde={x.b.solde} />
+                      </>
+                    )}
+                    <div className="pastilles">
+                      <span className={`pastille ${COULEUR_STATUT[x.statut] || ''}`}>{STATUTS_TRANSPORT[x.statut] || x.statut}</span>
+                      {(x.b.prixRmb != null || x.b.prixEur != null) &&
+                        x.statut !== 'simulation' &&
+                        (x.b.solde ? (
+                          <span className="pastille p-vert">Payé ✓</span>
+                        ) : (
+                          <span className="pastille p-orange">Reste {[x.b.resteRmb != null ? yuan(Math.max(0, x.b.resteRmb)) : null, x.b.resteEur != null ? euro(Math.max(0, x.b.resteEur)) : null].filter(Boolean).join(' · ')}</span>
+                        ))}
+                      {x.numero_suivi && <span className="pastille">Suivi {x.numero_suivi}</span>}
+                      {x.liste && x.titre && <span className="pastille">{texteListe(x.liste)}</span>}
+                      {(x.factures || []).length > 0 && <span className="pastille">Facture ✓</span>}
+                    </div>
+                  </div>
+                </button>
+              ))}
+            </div>
+            {transports && !liste.length && (
+              <Vide
+                titre={cherche || filtreTr ? 'Aucune expédition trouvée' : vue === 'termines' ? 'Aucune expédition terminée' : 'Aucune expédition en cours'}
+                texte="Crée une expédition avec le « Calculateur » : caisses, poids, phares, et le coût se calcule tout seul."
+              />
+            )}
+            {!transports && !erreur && <div className="aide">Chargement…</div>}
+            {liste.length > 0 && (
+              <button type="button" className="btn" style={{ width: '100%', marginTop: 10 }} onClick={() => exporterExcel(liste)}>
+                📊 Exporter ces expéditions (Excel)
+              </button>
+            )}
+          </>
         )}
-        {!transports && !erreur && <div className="aide">Chargement…</div>}
       </main>
-      <div className="barre">
-        <div className="barre-in">
-          <button type="button" className="btn btn-rouge btn-plein" onClick={() => setNouveau(true)}>
-            + Nouveau transport
-          </button>
+      {section === 'expeditions' && (
+        <div className="barre">
+          <div className="barre-in">
+            <button type="button" className="btn btn-rouge btn-plein" onClick={() => ouvrirCalcul({})}>
+              + Nouvelle expédition
+            </button>
+          </div>
         </div>
-      </div>
+      )}
       {nouveau && (
         <FicheTransport
           transporteurs={transporteurs}
@@ -250,9 +380,79 @@ export default function Transport() {
           }}
         />
       )}
-      {t && <DetailTransport t={t} transporteurs={transporteurs} onFermer={() => setOuvert(null)} onChange={charger} />}
+      {t && section === 'expeditions' && (
+        <DetailTransport
+          t={t}
+          transporteurs={transporteurs}
+          onFermer={() => setOuvert(null)}
+          onChange={charger}
+          onCalculateur={(x) => ouvrirCalcul({ t: x })}
+          onDupliquer={(x) => ouvrirCalcul({ copie: x })}
+        />
+      )}
     </>
   );
+}
+
+// Export Excel des expéditions affichées (estimation, facture réelle, écart, coût par phare, paiements)
+async function exporterExcel(liste) {
+  const XLSX = await import('xlsx');
+  const lignes = liste.map((t) => {
+    const r = t.b.r;
+    const estR = r?.totalRmb ?? n2(t.cout_estime_rmb);
+    const estE = r?.totalEur ?? n2(t.cout_estime_eur);
+    const reelR = n2(t.cout_reel_rmb);
+    const reelE = n2(t.cout_reel_eur);
+    return {
+      'N° expédition': t.numero || '',
+      Titre: t.titre || '',
+      Transporteur: t.transporteur_nom || '',
+      Départ: t.lieu_enlevement || '',
+      Destination: t.destination || '',
+      'Date d’expédition': t.date_enlevement || '',
+      'Date d’arrivée': t.date_arrivee || '',
+      Statut: STATUTS_TRANSPORT[t.statut] || t.statut,
+      'N° de suivi': t.numero_suivi || '',
+      Caisses: t.b.nb,
+      Phares: t.b.phares,
+      'Autres pièces': t.b.autres + t.b.pareChocs,
+      'Poids réel (kg)': Math.round(t.b.poids * 100) / 100,
+      'Volume (m³)': Math.round(t.b.volume * 1000) / 1000,
+      'Facturable': r ? r.facturable : '',
+      Unité: r ? r.unite : '',
+      'Taux ¥/€': n2(t.taux) ?? '',
+      'Coût estimé ¥': estR != null ? Math.round(estR * 100) / 100 : '',
+      'Coût estimé €': estE != null ? Math.round(estE * 100) / 100 : '',
+      'Coût facturé ¥': reelR ?? '',
+      'Coût facturé €': reelE ?? '',
+      'Écart ¥': reelR != null && estR != null ? Math.round((reelR - estR) * 100) / 100 : '',
+      'Écart €': reelE != null && estE != null ? Math.round((reelE - estE) * 100) / 100 : '',
+      'Coût par phare ¥': r?.parPhareRmb != null ? Math.round(r.parPhareRmb * 100) / 100 : '',
+      'Coût par phare €': r?.parPhareEur != null ? Math.round(r.parPhareEur * 100) / 100 : '',
+      'Payé ¥': Math.round(t.b.payeRmb * 100) / 100,
+      'Payé €': Math.round(t.b.payeEur * 100) / 100,
+      'Reste ¥': t.b.resteRmb != null ? Math.round(Math.max(0, t.b.resteRmb) * 100) / 100 : '',
+      'Reste €': t.b.resteEur != null ? Math.round(Math.max(0, t.b.resteEur) * 100) / 100 : '',
+      Note: t.note || ''
+    };
+  });
+  const caisses = liste.flatMap((t) =>
+    (t.colis || []).map((c, i) => ({
+      'N° expédition': t.numero || t.titre || '',
+      Caisse: c.numero || i + 1,
+      Nombre: c.nb ?? 1,
+      'Longueur (cm)': c.l ?? '',
+      'Largeur (cm)': c.la ?? '',
+      'Hauteur (cm)': c.h ?? '',
+      'Poids brut (kg)': c.poids ?? '',
+      Phares: c.phares ?? '',
+      'Marchandises en plus': (c.marchandises || []).map((m) => `${m.qte} × ${m.des || m.cat}${m.ref ? ` (${m.ref})` : ''}`).join(' ; ')
+    }))
+  );
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(lignes), 'Expéditions');
+  if (caisses.length) XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(caisses), 'Caisses');
+  XLSX.writeFile(wb, `Expeditions-France-Bumper-${aujourdhui()}.xlsx`);
 }
 
 const colisVide = () => ({ id: uid(), type: 'carton', nb: '1', poids: '', l: '', la: '', h: '', conteneur: '', phares: '', pare_chocs: '', autres: '', desc: '' });
@@ -537,7 +737,7 @@ function Totaux({ b }) {
   );
 }
 
-function DetailTransport({ t, transporteurs, onFermer, onChange }) {
+function DetailTransport({ t, transporteurs, onFermer, onChange, onCalculateur, onDupliquer }) {
   const [modifier, setModifier] = useState(false);
   const [date, setDate] = useState(aujourdhui());
   const [rmb, setRmb] = useState('');
@@ -615,7 +815,7 @@ function DetailTransport({ t, transporteurs, onFermer, onChange }) {
     onChange();
   }
 
-  if (modifier)
+  if (modifier && !t.config)
     return (
       <FicheTransport
         t={t}
@@ -678,7 +878,7 @@ function DetailTransport({ t, transporteurs, onFermer, onChange }) {
         {t.note && <div className="aide">{t.note}</div>}
       </div>
 
-      <Totaux b={b} />
+      {t.config ? <EstimationEnregistree t={t} b={b} onChange={onChange} /> : <Totaux b={b} />}
 
       {(t.colis || []).length > 0 && (
         <>
@@ -697,6 +897,11 @@ function DetailTransport({ t, transporteurs, onFermer, onChange }) {
                       .filter(Boolean)
                       .join(' · ')}
                   </div>
+                  {(c.marchandises || []).length > 0 && (
+                    <div style={{ fontSize: 13, color: 'var(--texte-2)' }}>
+                      En plus : {c.marchandises.map((m) => `${m.qte} × ${m.des || m.cat}${m.ref ? ` (${m.ref})` : ''}`).join(' · ')}
+                    </div>
+                  )}
                   {(num(c.phares) || num(c.pare_chocs) || num(c.autres)) > 0 && (
                     <div style={{ fontSize: 13, color: 'var(--texte-2)' }}>
                       Dans chaque : {[num(c.phares) ? `${num(c.phares)} phare(s)` : null, num(c.pare_chocs) ? `${num(c.pare_chocs)} pare-choc(s)` : null, num(c.autres) ? `${num(c.autres)} autre(s)` : null].filter(Boolean).join(' · ')}
@@ -829,15 +1034,153 @@ function DetailTransport({ t, transporteurs, onFermer, onChange }) {
       </div>
 
       <div className="deux" style={{ marginTop: 14 }}>
-        <button type="button" className="btn" onClick={() => setModifier(true)}>
-          Modifier le transport
+        <button type="button" className="btn" onClick={() => (t.config ? onCalculateur(t) : setModifier(true))}>
+          Modifier l’expédition
         </button>
-        <button type="button" className="btn btn-danger" onClick={supprimer}>
-          Supprimer le transport
+        <button type="button" className="btn" onClick={() => onDupliquer(t)}>
+          Dupliquer
         </button>
       </div>
+      {!t.config && (
+        <button type="button" className="btn" style={{ width: '100%', marginTop: 8 }} onClick={() => onCalculateur(t)}>
+          🧮 Recalculer avec le calculateur (tarifs d’un transporteur)
+        </button>
+      )}
+      <button type="button" className="btn btn-danger" style={{ width: '100%', marginTop: 8 }} onClick={supprimer}>
+        Supprimer l’expédition
+      </button>
       {photo != null && <PhotoGrande chemins={(t.photos || []).map(urlPhoto)} depart={photo} onFermer={() => setPhoto(null)} />}
     </Feuille>
+  );
+}
+
+// Expédition du calculateur : estimation gardée (tarifs du jour), coût réellement facturé, écart et factures
+function EstimationEnregistree({ t, b, onChange }) {
+  const r = b.r;
+  const devise = t.config?.devise || 'CNY';
+  const [reelR, setReelR] = useState(txt(t.cout_reel_rmb));
+  const [reelE, setReelE] = useState(txt(t.cout_reel_eur));
+  const [occupe, setOccupe] = useState(false);
+  const [envoi, setEnvoi] = useState(false);
+  const refFacture = useRef(null);
+  const estR = r.totalRmb ?? n2(t.cout_estime_rmb);
+  const estE = r.totalEur ?? n2(t.cout_estime_eur);
+  const ecartR = n2(t.cout_reel_rmb) != null && estR != null ? n2(t.cout_reel_rmb) - estR : null;
+  const ecartE = n2(t.cout_reel_eur) != null && estE != null ? n2(t.cout_reel_eur) - estE : null;
+  const change = txt(t.cout_reel_rmb) !== reelR || txt(t.cout_reel_eur) !== reelE;
+  async function enregistrerReel() {
+    setOccupe(true);
+    const { error } = await supabase.from('transports').update({ cout_reel_rmb: n2(reelR), cout_reel_eur: n2(reelE) }).eq('id', t.id);
+    setOccupe(false);
+    if (error) return window.alert(`Enregistrement impossible : ${error.message}`);
+    onChange();
+  }
+  async function ajouterFactures(fichiers) {
+    setEnvoi(true);
+    const ajout = [];
+    for (const f of fichiers) {
+      const ext = (f.name.split('.').pop() || 'pdf').toLowerCase().replace(/[^a-z0-9]/g, '') || 'pdf';
+      const chemin = `transports/factures/${new Date().toISOString().slice(0, 7)}/${uid()}.${ext}`;
+      const { error } = await supabase.storage.from('photos').upload(chemin, f, { contentType: f.type || 'application/octet-stream' });
+      if (error) {
+        setEnvoi(false);
+        return window.alert(`Facture non envoyée : ${error.message}`);
+      }
+      ajout.push({ chemin, nom: f.name, type: f.type || '', ajoute_le: new Date().toISOString() });
+    }
+    const { error } = await supabase.from('transports').update({ factures: [...(t.factures || []), ...ajout] }).eq('id', t.id);
+    setEnvoi(false);
+    if (error) return window.alert(`Enregistrement impossible : ${error.message}`);
+    onChange();
+  }
+  async function retirerFacture(fa) {
+    if (!window.confirm(`Retirer la facture « ${fa.nom} » ?`)) return;
+    const { error } = await supabase.from('transports').update({ factures: (t.factures || []).filter((x) => x.chemin !== fa.chemin) }).eq('id', t.id);
+    if (error) return window.alert(`Impossible : ${error.message}`);
+    onChange();
+  }
+  const ligne = (lab, val, fort) => (
+    <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, padding: '3px 0', fontWeight: fort ? 800 : 500, fontSize: fort ? 16 : 14 }}>
+      <span>{lab}</span>
+      <span style={{ textAlign: 'right' }}>{val}</span>
+    </div>
+  );
+  const enD = (v) => (v == null ? '—' : devise === 'EUR' ? euro(v) : yuan(v));
+  return (
+    <div className="bloc" style={{ margin: '10px 0' }}>
+      <div className="lab" style={{ marginTop: 0 }}>
+        Calcul du transport (estimation avec les tarifs gardés{t.calcul?.calcule_le ? ` du ${new Date(t.calcul.calcule_le).toLocaleDateString('fr-FR')}` : ''})
+      </div>
+      {r.alertes.map((a) => (
+        <div key={a} className="bandeau" style={{ margin: '0 0 6px', fontSize: 13 }}>
+          ⚠️ {a}
+        </div>
+      ))}
+      {ligne('Caisses · phares', `${fmt(r.nbCaisses, 0)} · ${fmt(r.phares, 0)}${r.nbMarch ? ` · +${fmt(r.nbMarch, 0)} pièces` : ''}`)}
+      {ligne('Poids réel · volumétrique', `${kg(Math.round(r.preel * 100) / 100)} · ${kg(Math.round(r.pvol * 100) / 100)}`)}
+      {ligne('Volume', m3(r.vol))}
+      {ligne(r.unite === 'm³' ? 'Volume facturable' : 'Poids facturable', r.unite === 'm³' ? m3(r.facturable) : kg(r.facturable), true)}
+      {r.reserve != null && ligne('Réserve de poids', kg(Math.round(r.reserve * 100) / 100))}
+      {r.prix != null && ligne('Tarif', `${fmt(r.prix)} ${devise === 'EUR' ? '€' : '¥'}/${r.unite}`)}
+      {ligne('Fret', enD(r.fret))}
+      {r.lignesFrais.map((f) => ligne(f.libelle, enD(f.montant)))}
+      {ligne('Coût estimé', `${estR != null ? yuan(estR) : '—'} · ${estE != null ? euro(estE) : '—'}`, true)}
+      {r.parPhare != null && ligne('Coût moyen par phare (estimé)', `${yuan(r.parPhareRmb ?? 0)}${r.parPhareEur != null ? ` · ${euro(r.parPhareEur)}` : ''}`, true)}
+      {n2(t.taux) && <div className="aide" style={{ margin: '2px 0 0' }}>Taux utilisé : 1 € = {fmt(n2(t.taux), 4)} ¥</div>}
+
+      <div className="lab">Coût réellement facturé (facture du transporteur)</div>
+      <DeuxMontants
+        rmb={reelR}
+        eur={reelE}
+        onChange={(x, y) => {
+          setReelR(x);
+          setReelE(y);
+        }}
+      />
+      {change && (
+        <button type="button" className="btn btn-rouge btn-plein" onClick={enregistrerReel} disabled={occupe}>
+          {occupe ? 'Enregistrement…' : 'Enregistrer le coût facturé'}
+        </button>
+      )}
+      {(ecartR != null || ecartE != null) && (
+        <div style={{ fontWeight: 800, marginTop: 6, color: (ecartR ?? ecartE) > 0.5 ? '#c92a2a' : '#2b8a3e' }}>
+          Écart facture − estimation : {[ecartR != null ? `${ecartR > 0 ? '+' : ''}${yuan(ecartR)}` : null, ecartE != null ? `${ecartE > 0 ? '+' : ''}${euro(ecartE)}` : null].filter(Boolean).join(' · ')}
+        </div>
+      )}
+      {b.reel && r.phares > 0 && b.prixRmb != null && (
+        <div className="aide" style={{ margin: '4px 0 0' }}>
+          Coût réel par phare : {yuan((b.prixRmb - r.partMarch * (devise === 'EUR' && n2(t.taux) ? n2(t.taux) : 1)) / r.phares)}
+          {b.prixEur != null ? ` · ${euro((b.prixEur - (devise === 'EUR' ? r.partMarch : n2(t.taux) ? r.partMarch / n2(t.taux) : 0)) / r.phares)}` : ''}
+        </div>
+      )}
+
+      <div className="lab">Facture du transporteur ({(t.factures || []).length})</div>
+      {(t.factures || []).map((fa) => (
+        <div key={fa.chemin} style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 6 }}>
+          <a href={urlPhoto(fa.chemin)} target="_blank" rel="noreferrer" style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+            📄 {fa.nom}
+          </a>
+          <button type="button" className="btn btn-danger" style={{ padding: '0 10px', height: 32, fontSize: 13 }} onClick={() => retirerFacture(fa)}>
+            Retirer
+          </button>
+        </div>
+      ))}
+      <button type="button" className="btn" style={{ width: '100%' }} onClick={() => refFacture.current?.click()} disabled={envoi}>
+        {envoi ? 'Envoi…' : '📎 Joindre la facture (PDF ou photo)'}
+      </button>
+      <input
+        ref={refFacture}
+        type="file"
+        accept="application/pdf,image/*"
+        multiple
+        hidden
+        onChange={(e) => {
+          const f = [...(e.target.files || [])];
+          e.target.value = '';
+          if (f.length) ajouterFactures(f);
+        }}
+      />
+    </div>
   );
 }
 
